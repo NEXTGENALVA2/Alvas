@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dakghor prototype: one inbox for every customer message</title>
+<meta name="claude:search" content="A clickable prototype of an AI social inbox for online shops in Bangladesh: one inbox for Messenger, Instagram, WhatsApp, Telegram and website chat, where an AI answers in Bangla and English, takes orders and books courier pickups. Warm paper interface with comments moderation, orders, a leads board, a dashboard and AI voice settings. Sample data throughout.">
+<meta name="description" content="Clickable prototype of Dakghor, the AI inbox that answers Bangla and English messages, takes orders and books couriers for online shops in Bangladesh.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://api.fontshare.com/v2/css?f[]=general-sans@400,500,600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400&family=Hanken+Grotesk:wght@400;500;600&family=Hind+Siliguri:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M3 13l2.5-7.5A2 2 0 0 1 7.4 4h9.2a2 2 0 0 1 1.9 1.5L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M3 13h5l1.5 2.5h5L16 13h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+    <symbol id="i-comment" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="M3.5 7.5L12 3l8.5 4.5v9L12 21l-8.5-4.5z M3.5 7.5L12 12l8.5-4.5 M12 12v9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+    <symbol id="i-lead" viewBox="0 0 24 24"><circle cx="10" cy="8" r="3.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5 M18 7v6 M15 10h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-stack" viewBox="0 0 24 24"><path d="M4 7h16v4H4z M4 13h16v4H4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+    <symbol id="i-store" viewBox="0 0 24 24"><path d="M4 9l1.5-5h13L20 9 M4 9v11h16V9 M4 9h16 M10 20v-5h4v5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+    <symbol id="i-post" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4 15l4.5-4 4 3.5L16 11l4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+    <symbol id="i-megaphone" viewBox="0 0 24 24"><path d="M4 10v4h3l8 4V6l-8 4z M18 9.5a3 3 0 0 1 0 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+    <symbol id="i-flow" viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="14" y="15" width="7" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6.5 9v4.5a2 2 0 0 0 2 2H14" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="13" y="4" width="7" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="13" y="10" width="7" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="4" y="13" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16 M7 16v-5 M12 16V7 M17 16v-8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><path d="M6 4h3l1.5 4-2 1.2a10 10 0 0 0 6.3 6.3l1.2-2 4 1.5v3a2 2 0 0 1-2 2A16 16 0 0 1 4 6a2 2 0 0 1 2-2z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M15.5 15.5L20 20" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z M10 20.5a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12l16-7-6 15-2.5-6.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M14.5 4.5v15" stroke="currentColor" stroke-width="1.6"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><path d="M19 11.5l-7 7a4.5 4.5 0 0 1-6.4-6.4l7.5-7.5a3 3 0 0 1 4.2 4.2l-7.4 7.4a1.5 1.5 0 0 1-2.1-2.1l6.7-6.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-checks" viewBox="0 0 24 24"><path d="M2.5 12.5L7 17l9.5-9.5 M11 16l1 1 9.5-9.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z M4 4l16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-truck" viewBox="0 0 24 24"><path d="M3 6h11v10H3z M14 10h4l3 3v3h-7 M7 18.5a1.5 1.5 0 1 0 0-.01 M17 18.5a1.5 1.5 0 1 0 0-.01" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 8v4.5l3 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3z M12 10v4.5 M12 17.2v.3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+    <!-- channel marks: generic, drawn for the prototype, not the platforms' logos -->
+    <symbol id="ch-messenger" viewBox="0 0 24 24"><path d="M12 3.5c-4.9 0-8.5 3.5-8.5 8 0 2.5 1.1 4.6 3 6v3l2.8-1.6c.9.3 1.8.4 2.7.4 4.9 0 8.5-3.5 8.5-8s-3.6-7.8-8.5-7.8z M7.5 13.5l3-3.2 2.2 2 3.8-2.6-3 3.3-2.2-2z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+    <symbol id="ch-instagram" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="3.6" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="16.8" cy="7.2" r="1" fill="currentColor"/></symbol>
+    <symbol id="ch-whatsapp" viewBox="0 0 24 24"><path d="M4.5 20l1.2-3.8A8.2 8.2 0 1 1 9 19.2z M9.2 8.5c.3 2.7 3.6 6 6.3 6.3l1-1.4-1.8-1-.8.8c-1.1-.4-2.2-1.5-2.6-2.6l.8-.8-1-1.8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+    <symbol id="ch-telegram" viewBox="0 0 24 24"><path d="M3.5 11.5L20.5 4l-3 16-5.2-4.3-2.8 2.8V14l8-7.5-9.8 6z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+    <symbol id="ch-web" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3.8 12h16.4 M12 3.8c2.3 2.4 3.3 5.1 3.3 8.2s-1 5.8-3.3 8.2c-2.3-2.4-3.3-5.1-3.3-8.2s1-5.8 3.3-8.2z" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+    <filter id="press" x="-20%" y="-40%" width="140%" height="180%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="3" result="n"/>
+      <feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -1.6 1.25" result="mask"/>
+      <feComposite in="SourceGraphic" in2="mask" operator="in" result="inked"/>
+      <feOffset in="SourceAlpha" dx="0.6" dy="0.8" result="off"/>
+      <feComposite in="off" in2="SourceAlpha" operator="out" result="wall"/>
+      <feFlood style="flood-color: var(--color-print)" flood-opacity="0.22"/>
+      <feComposite in2="wall" operator="in" result="shade"/>
+      <feMerge><feMergeNode in="inked"/><feMergeNode in="shade"/></feMerge>
+    </filter>
+  </defs>
+</svg>
+
+<a class="skip" href="#main">Skip to the workspace</a>
+
+<div class="shell" data-nav="closed">
+  <aside class="sidebar" id="sidebar" aria-label="Modules">
+    <div class="sidebar__head">
+      <a class="wordmark" href="#/messages" aria-label="Dakghor, back to the inbox">Dakghor</a>
+      <button class="workspace" type="button" aria-haspopup="menu" aria-expanded="false" id="workspace-btn">
+        <span class="workspace__mark" aria-hidden="true">EG</span>
+        <span class="workspace__name">Example Gadget House<span class="workspace__sub">Motalib Plaza, Dhaka</span></span>
+      </button>
+    </div>
+    <nav class="nav" id="nav"></nav>
+    <div class="sidebar__foot">
+      <a class="ds-link" href="system.html">Design system</a>
+      <div class="credits">
+        <div class="credits__row"><span>AI credits</span><span class="fig">6,200 of 10,000</span></div>
+        <div class="meter" role="meter" aria-label="AI credits used" aria-valuemin="0" aria-valuemax="10000" aria-valuenow="6200"><span style="--v:0.62"></span></div>
+      </div>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+
+  <div class="frame">
+    <header class="topbar">
+      <button class="icon-btn topbar__menu" type="button" aria-label="Open modules" aria-controls="sidebar" id="menu-btn"><svg width="20" height="20"><use href="#i-menu"/></svg></button>
+      <button class="search" type="button" id="search-btn">
+        <svg width="18" height="18" aria-hidden="true"><use href="#i-search"/></svg>
+        <span>Search customers, orders, messages</span>
+        <kbd>Ctrl&nbsp;K</kbd>
+      </button>
+      <div class="topbar__end">
+        <button class="btn btn--quiet btn--sm" type="button" id="simulate-btn" title="Prototype only: send a sample customer message into the open conversation">Simulate a message</button>
+        <div class="menu-wrap">
+          <button class="btn btn--sm" type="button" id="create-btn" aria-haspopup="menu" aria-expanded="false"><svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg>Create</button>
+          <div class="menu" role="menu" id="create-menu" hidden>
+            <button role="menuitem" type="button" data-go="#/orders">Order</button>
+            <button role="menuitem" type="button" data-go="#/leads">Lead</button>
+            <button role="menuitem" type="button" data-go="#/posts">Post</button>
+            <button role="menuitem" type="button" data-go="#/marketing">Broadcast</button>
+          </div>
+        </div>
+        <button class="icon-btn" type="button" aria-label="Notifications, 3 unread"><svg width="20" height="20"><use href="#i-bell"/></svg><span class="dot-count fig" aria-hidden="true">3</span></button>
+        <button class="avatar avatar--sm" type="button" aria-label="Your account, Ayesha Karim">AK</button>
+      </div>
+    </header>
+    <main id="main" class="main" tabindex="-1">
+      <noscript><div class="noscript"><h1>This prototype needs JavaScript</h1><p>Every screen is drawn from sample data in app.js. Turn scripting on to click through the inbox, orders, leads and settings.</p></div></noscript>
+    </main>
+  </div>
+</div>
+
+<div class="palette" id="palette" hidden>
+  <div class="palette__box" role="dialog" aria-modal="true" aria-label="Jump to">
+    <label class="visually-hidden" for="palette-input">Jump to a page, customer or order</label>
+    <input id="palette-input" class="palette__input" type="search" autocomplete="off" placeholder="Jump to a page, customer or order">
+    <ul class="palette__list" id="palette-list" role="listbox"></ul>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+<!-- Backend address. Change it when the API runs somewhere else. -->
+<script>window.DAKGHOR_API = "http://localhost:4000";</script>
+<!-- api.js signs in, loads data from the backend into window.DATA, then starts app.js -->
+<script src="api.js"></script>
+</body>
+</html>

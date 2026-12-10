@@ -1,0 +1,747 @@
+// Dakghor backend: database schema
+// Multi-tenant: every business table carries workspaceId and is always queried with it.
+// Money is stored as integer paisa (1 taka = 100 paisa) to avoid float rounding.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------- enums ----------
+
+enum Role {
+  OWNER
+  ADMIN
+  AGENT
+  VIEWER
+}
+
+enum ChannelType {
+  MESSENGER
+  INSTAGRAM
+  WHATSAPP
+  TELEGRAM
+  WEB
+}
+
+enum ChannelStatus {
+  CONNECTED
+  NEEDS_RECONNECT
+  DISCONNECTED
+}
+
+enum ConversationLabel {
+  CUSTOMER
+  LEAD
+  ORDER
+}
+
+enum ConversationStatus {
+  OPEN
+  CLOSED
+}
+
+enum MessageDirection {
+  IN
+  OUT
+}
+
+enum SenderType {
+  CUSTOMER
+  AI
+  HUMAN
+  SYSTEM
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  AUDIO
+  FILE
+  ORDER_CARD
+  SYSTEM
+}
+
+enum DeliveryStatus {
+  RECEIVED
+  PENDING
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}
+
+enum CommentState {
+  NEW
+  REPLIED
+  REVIEW
+  HIDDEN
+  DELETED
+}
+
+enum LeadStage {
+  NEW
+  CONTACTED
+  QUALIFIED
+  WON
+  LOST
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PICKUP_BOOKED
+  IN_TRANSIT
+  DELIVERED
+  RETURNED
+  CANCELLED
+}
+
+enum PaymentMode {
+  COD
+  BKASH
+  NAGAD
+  CARD
+}
+
+enum CourierProvider {
+  STEADFAST
+  PATHAO
+  REDX
+}
+
+enum ActorType {
+  AI
+  HUMAN
+  SYSTEM
+}
+
+enum AiMode {
+  AUTO
+  APPROVAL
+  OFF
+}
+
+enum Tone {
+  FRIENDLY
+  PLAIN
+  FORMAL
+}
+
+enum KnowledgeType {
+  CATALOG
+  TEXT
+  FILE
+  WEBSITE
+}
+
+enum KnowledgeStatus {
+  PENDING
+  INDEXING
+  INDEXED
+  SYNCED
+  FAILED
+}
+
+enum WebhookStatus {
+  RECEIVED
+  PROCESSED
+  IGNORED
+  FAILED
+}
+
+// ---------- identity and tenancy ----------
+
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  phone        String?  @unique
+  passwordHash String
+  locale       String   @default("bn")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  memberships   Membership[]
+  refreshTokens RefreshToken[]
+  notifications Notification[]
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Workspace {
+  id        String   @id @default(uuid())
+  name      String
+  place     String?
+  slug      String   @unique
+  plan      String   @default("starter")
+  timezone  String   @default("Asia/Dhaka")
+  currency  String   @default("BDT")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  memberships   Membership[]
+  invites       Invite[]
+  channels      Channel[]
+  contacts      Contact[]
+  conversations Conversation[]
+  messages      Message[]
+  posts         Post[]
+  comments      Comment[]
+  leads         Lead[]
+  products      Product[]
+  deliveryZones DeliveryZone[]
+  orders        Order[]
+  couriers      CourierAccount[]
+  aiSettings    AiSettings?
+  knowledge     KnowledgeSource[]
+  aiLogs        AiReplyLog[]
+  usage         UsageRecord[]
+  rules         AutomationRule[]
+  notes         Note[]
+  notifications Notification[]
+  webhookEvents WebhookEvent[]
+  auditLogs     AuditLog[]
+}
+
+model Membership {
+  id          String   @id @default(uuid())
+  userId      String
+  workspaceId String
+  role        Role     @default(AGENT)
+  createdAt   DateTime @default(now())
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, workspaceId])
+  @@index([workspaceId])
+}
+
+model Invite {
+  id          String    @id @default(uuid())
+  workspaceId String
+  email       String
+  role        Role      @default(AGENT)
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+}
+
+// ---------- channels ----------
+
+model Channel {
+  id             String        @id @default(uuid())
+  workspaceId    String
+  type           ChannelType
+  name           String // page name, @handle, phone number, domain
+  externalId     String // page id, IG account id, WA phone number id, bot id, widget key
+  accessTokenEnc String? // AES-256-GCM encrypted, never returned by the API
+  secretEnc      String? // webhook secret, encrypted
+  publicKey      String?       @unique // website widget key
+  settings       Json          @default("{}")
+  status         ChannelStatus @default(CONNECTED)
+  tokenExpiresAt DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  workspace     Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  conversations Conversation[]
+  posts         Post[]
+
+  @@unique([type, externalId])
+  @@index([workspaceId])
+}
+
+model WebhookEvent {
+  id          String        @id @default(uuid())
+  workspaceId String?
+  channelType String
+  eventKey    String        @unique // idempotency: platform event id or hash
+  payload     Json
+  status      WebhookStatus @default(RECEIVED)
+  error       String?
+  receivedAt  DateTime      @default(now())
+
+  workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, receivedAt])
+}
+
+// ---------- customers ----------
+
+model Contact {
+  id             String    @id @default(uuid())
+  workspaceId    String
+  name           String
+  phone          String?
+  email          String?
+  avatarUrl      String?
+  address        String?
+  city           String?
+  source         String?
+  tags           String[]  @default([])
+  lifetimePaisa  Int       @default(0)
+  firstContactAt DateTime  @default(now())
+  insight        String?
+  insightAt      DateTime?
+  deletedAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  workspace     Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  identities    ContactIdentity[]
+  conversations Conversation[]
+  orders        Order[]
+  leads         Lead[]
+  comments      Comment[]
+  notes         Note[]
+
+  @@index([workspaceId, phone])
+  @@index([workspaceId, createdAt])
+}
+
+model ContactIdentity {
+  id             String      @id @default(uuid())
+  contactId      String
+  channelType    ChannelType
+  externalUserId String
+  createdAt      DateTime    @default(now())
+
+  contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@unique([channelType, externalUserId])
+  @@index([contactId])
+}
+
+model Note {
+  id          String   @id @default(uuid())
+  workspaceId String
+  contactId   String
+  authorId    String?
+  text        String
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  contact   Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, contactId])
+}
+
+// ---------- inbox ----------
+
+model Conversation {
+  id                 String             @id @default(uuid())
+  workspaceId        String
+  contactId          String
+  channelId          String
+  externalThreadId   String? // platform chat id (Telegram chat id, WA number, PSID)
+  status             ConversationStatus @default(OPEN)
+  label              ConversationLabel  @default(CUSTOMER)
+  tags               String[]           @default([])
+  aiActive           Boolean            @default(true)
+  awaitingHuman      Boolean            @default(false)
+  handoffReason      String?
+  assigneeId         String? // User id; null while the AI handles it
+  unreadCount        Int                @default(0)
+  lastMessageAt      DateTime           @default(now())
+  lastMessagePreview String?
+  windowExpiresAt    DateTime? // WhatsApp / Messenger free-reply window
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  contact   Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  channel   Channel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  messages  Message[]
+  orders    Order[]
+
+  @@unique([channelId, contactId])
+  @@index([workspaceId, lastMessageAt(sort: Desc)])
+}
+
+model Message {
+  id             String           @id @default(uuid())
+  workspaceId    String
+  conversationId String
+  direction      MessageDirection
+  senderType     SenderType
+  type           MessageType      @default(TEXT)
+  text           String?
+  lang           String? // bn, en, bn-Latn
+  media          Json?
+  meta           Json? // ad referral, reply-to, etc.
+  externalId     String?
+  channelId      String?
+  deliveryStatus DeliveryStatus   @default(PENDING)
+  error          String?
+  authorId       String? // human sender
+  orderId        String?
+  aiLatencyMs    Int?
+  idempotencyKey String?          @unique
+  deletedAt      DateTime?
+  createdAt      DateTime         @default(now())
+
+  workspace    Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  order        Order?       @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@unique([channelId, externalId])
+  @@index([conversationId, createdAt])
+  @@index([workspaceId, createdAt])
+}
+
+// ---------- comments ----------
+
+model Post {
+  id          String   @id @default(uuid())
+  workspaceId String
+  channelId   String
+  externalId  String
+  title       String
+  caption     String?
+  mediaUrl    String?
+  postedAt    DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  channel   Channel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  comments  Comment[]
+
+  @@unique([channelId, externalId])
+  @@index([workspaceId, postedAt])
+}
+
+model Comment {
+  id          String       @id @default(uuid())
+  workspaceId String
+  postId      String
+  contactId   String?
+  externalId  String
+  authorName  String
+  text        String
+  lang        String?
+  parentId    String?
+  state       CommentState @default(NEW)
+  category    String? // Price question, Delivery, Spam, Troll, Order intent ...
+  confidence  Float?
+  reply       String?
+  repliedBy   ActorType?
+  repliedAt   DateTime?
+  createdAt   DateTime     @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  post      Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  contact   Contact?  @relation(fields: [contactId], references: [id], onDelete: SetNull)
+
+  @@unique([postId, externalId])
+  @@index([workspaceId, state])
+}
+
+// ---------- sell ----------
+
+model Lead {
+  id             String       @id @default(uuid())
+  workspaceId    String
+  contactId      String
+  conversationId String?
+  channelType    ChannelType?
+  source         String?
+  stage          LeadStage    @default(NEW)
+  ownerId        String? // null = AI
+  score          Int?
+  note           String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  contact   Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, stage])
+}
+
+model Product {
+  id          String   @id @default(uuid())
+  workspaceId String
+  sku         String
+  name        String
+  description String?
+  pricePaisa  Int
+  stock       Int      @default(0)
+  images      String[] @default([])
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  variants  ProductVariant[]
+  items     OrderItem[]
+
+  @@unique([workspaceId, sku])
+}
+
+model ProductVariant {
+  id         String  @id @default(uuid())
+  productId  String
+  name       String // e.g. White, Black
+  sku        String?
+  pricePaisa Int?
+  stock      Int     @default(0)
+
+  product Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  items   OrderItem[]
+
+  @@index([productId])
+}
+
+model DeliveryZone {
+  id          String   @id @default(uuid())
+  workspaceId String
+  name        String // Inside Dhaka, Outside Dhaka
+  chargePaisa Int
+  days        String? // "1 to 2 days"
+  keywords    String[] @default([]) // area / district names that map here
+  isDefault   Boolean  @default(false)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+}
+
+model Order {
+  id                  String           @id @default(uuid())
+  workspaceId         String
+  number              Int
+  contactId           String
+  conversationId      String?
+  channelType         ChannelType?
+  status              OrderStatus      @default(CONFIRMED)
+  paymentMode         PaymentMode      @default(COD)
+  customerName        String
+  phone               String?
+  address             String
+  subtotalPaisa       Int
+  deliveryChargePaisa Int
+  totalPaisa          Int
+  courierProvider     CourierProvider?
+  consignmentId       String?
+  trackingCode        String?
+  createdByType       ActorType        @default(HUMAN)
+  createdById         String?
+  note                String?
+  deletedAt           DateTime?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  workspace    Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  contact      Contact       @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  items        OrderItem[]
+  events       OrderEvent[]
+  messages     Message[]
+
+  @@unique([workspaceId, number])
+  @@index([workspaceId, status])
+  @@index([workspaceId, createdAt])
+}
+
+model OrderItem {
+  id             String  @id @default(uuid())
+  orderId        String
+  productId      String?
+  variantId      String?
+  name           String // snapshot at order time
+  quantity       Int
+  unitPricePaisa Int
+
+  order   Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product?        @relation(fields: [productId], references: [id], onDelete: SetNull)
+  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+}
+
+model OrderEvent {
+  id        String      @id @default(uuid())
+  orderId   String
+  status    OrderStatus
+  note      String?
+  actorType ActorType   @default(SYSTEM)
+  actorId   String?
+  createdAt DateTime    @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+}
+
+model CourierAccount {
+  id             String          @id @default(uuid())
+  workspaceId    String
+  provider       CourierProvider
+  credentialsEnc String // encrypted JSON: api key, secret
+  active         Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, provider])
+}
+
+// ---------- AI ----------
+
+model AiSettings {
+  id                 String   @id @default(uuid())
+  workspaceId        String   @unique
+  mode               AiMode   @default(AUTO)
+  tone               Tone     @default(PLAIN)
+  languages          String[] @default(["bn", "en", "bn-Latn"])
+  signOff            String?
+  handoffOnComplaint Boolean  @default(true)
+  handoffOnDiscount  Boolean  @default(true)
+  handoffOnRefund    Boolean  @default(true)
+  handoffWhenUnsure  Boolean  @default(true)
+  autoHideSpam       Boolean  @default(true)
+  wordsToAvoid       String[] @default([])
+  extraInstructions  String?
+  monthlyCreditLimit Int      @default(10000)
+  updatedAt          DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+}
+
+model KnowledgeSource {
+  id          String          @id @default(uuid())
+  workspaceId String
+  type        KnowledgeType
+  title       String
+  url         String?
+  content     String?
+  status      KnowledgeStatus @default(PENDING)
+  error       String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  chunks    KnowledgeChunk[]
+
+  @@index([workspaceId])
+}
+
+model KnowledgeChunk {
+  id          String @id @default(uuid())
+  workspaceId String
+  sourceId    String
+  position    Int
+  text        String
+
+  source KnowledgeSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+}
+
+model AiReplyLog {
+  id             String   @id @default(uuid())
+  workspaceId    String
+  conversationId String?
+  messageId      String?
+  kind           String // reply, comment, insight, playground
+  model          String
+  promptVersion  String
+  intent         String?
+  inputTokens    Int      @default(0)
+  outputTokens   Int      @default(0)
+  latencyMs      Int
+  credits        Int      @default(1)
+  feedback       Int? // 1 thumbs up, -1 thumbs down
+  createdAt      DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+}
+
+model UsageRecord {
+  id          String @id @default(uuid())
+  workspaceId String
+  period      String // YYYY-MM
+  aiCredits   Int    @default(0)
+  messages    Int    @default(0)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, period])
+}
+
+// ---------- automation ----------
+
+model AutomationRule {
+  id          String   @id @default(uuid())
+  workspaceId String
+  name        String
+  keywords    String[] @default([])
+  replyText   String?
+  addTag      String?
+  handoff     Boolean  @default(false)
+  enabled     Boolean  @default(true)
+  position    Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+}
+
+// ---------- system ----------
+
+model Notification {
+  id          String    @id @default(uuid())
+  workspaceId String
+  userId      String?
+  type        String
+  title       String
+  body        String?
+  link        String?
+  readAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, userId, createdAt])
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  workspaceId String
+  actorId     String?
+  action      String
+  entity      String
+  entityId    String?
+  data        Json?
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+}

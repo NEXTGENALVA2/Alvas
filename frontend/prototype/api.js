@@ -1,0 +1,277 @@
+/* Connects the Dakghor prototype to the backend.
+   Signs in, loads every screen's data from the API into window.DATA (the shape app.js already draws),
+   exposes window.API for actions, and reloads on realtime events. */
+(() => {
+  const BASE = (window.DAKGHOR_API || "http://localhost:4000").replace(/\/$/, "");
+  const API_URL = BASE + "/api/v1";
+  const store = {
+    get token() { return localStorage.getItem("dk_token"); },
+    set token(v) { v ? localStorage.setItem("dk_token", v) : localStorage.removeItem("dk_token"); },
+    get ws() { return localStorage.getItem("dk_ws"); },
+    set ws(v) { v ? localStorage.setItem("dk_ws", v) : localStorage.removeItem("dk_ws"); },
+  };
+
+  // ---------- HTTP ----------
+  async function call(method, path, body, raw) {
+    const headers = { authorization: `Bearer ${store.token}`, "x-workspace-id": store.ws || "" };
+    if (body !== undefined) headers["content-type"] = "application/json";
+    let res = await fetch(API_URL + path, { method, headers, credentials: "include", body: body === undefined ? undefined : JSON.stringify(body) });
+    if (res.status === 401 && path !== "/auth/refresh") {
+      // Access token expired: refresh once with the httpOnly cookie, then retry.
+      const r = await fetch(API_URL + "/auth/refresh", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: "{}" });
+      if (r.ok) {
+        store.token = (await r.json()).accessToken;
+        return call(method, path, body, raw);
+      }
+      store.token = null;
+      location.reload();
+    }
+    if (raw) return res;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || `Request failed (${res.status})`);
+    return data;
+  }
+  const get = (p) => call("GET", p);
+  const post = (p, b = {}) => call("POST", p, b);
+  const patch = (p, b) => call("PATCH", p, b);
+
+  // ---------- mapping API -> prototype shape ----------
+  const CH = { MESSENGER: "messenger", INSTAGRAM: "instagram", WHATSAPP: "whatsapp", TELEGRAM: "telegram", WEB: "web" };
+  const STATUS = { PENDING: "Pending", CONFIRMED: "Confirmed", PICKUP_BOOKED: "Pickup booked", IN_TRANSIT: "In transit", DELIVERED: "Delivered", RETURNED: "Returned", CANCELLED: "Cancelled" };
+  const STATUS_BACK = Object.fromEntries(Object.entries(STATUS).map(([k, v]) => [v, k]));
+  const PAY = { COD: "Cash on delivery", BKASH: "bKash", NAGAD: "Nagad", CARD: "Card" };
+  const STAGE = { NEW: "New", CONTACTED: "Contacted", QUALIFIED: "Qualified", WON: "Won", LOST: "Lost" };
+  const LABEL = { CUSTOMER: "Customer", LEAD: "Lead", ORDER: "Order" };
+  const taka = (paisa) => Math.round(paisa) / 100;
+  const hhmm = (d) => new Date(d).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  function dayName(d) {
+    const x = new Date(d), t = new Date();
+    const diff = Math.round((new Date(t.toDateString()) - new Date(x.toDateString())) / 86400000);
+    if (diff === 0) return "Today";
+    if (diff === 1) return "Yesterday";
+    if (diff < 7) return x.toLocaleDateString("en-GB", { weekday: "long" });
+    return x.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  }
+  const shortTime = (d) => { const n = dayName(d); return n === "Today" ? hhmm(d) : n === "Yesterday" ? "Yesterday" : n.length > 6 ? n.slice(0, 3) : n; };
+  const when = (d) => { const n = dayName(d); return n === "Today" ? `Today, ${hhmm(d)}` : n; };
+  const initials = (n) => n.split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+
+  // Sample customer lines for the "Simulate a message" button, keyed by contact name.
+  const SIM = {
+    "Rafiqul Islam": "একটা টাইপ-সি ক্যাবলও সাথে দিতে পারবেন?",
+    "Nusrat Jahan": "Ok, white earbuds ta nibo",
+    "Tanvir Ahmed": "Tracking link ta diben?",
+    "Website visitor 4821": "How long is the warranty on the earbuds?",
+    "Farzana Akter": "আরেকটা কিনতে চাই আমার ভাইয়ের জন্য",
+  };
+
+  function mapOrder(o, team) {
+    return {
+      id: String(o.number), _id: o.id, customer: o.customerName, channel: CH[o.channel] || "web",
+      items: o.items.map((i) => [i.name, i.quantity, taka(i.unitPricePaisa)]), delivery: taka(o.deliveryChargePaisa),
+      payment: PAY[o.paymentMode] || o.paymentMode, status: STATUS[o.status] || o.status,
+      courier: o.courier ? o.courier[0] + o.courier.slice(1).toLowerCase() : "Not booked", tracking: o.trackingCode || "",
+      created: when(o.createdAt), by: o.createdBy === "AI" ? "AI" : team[o.createdById] || "Team", address: o.address,
+      conversationId: o.conversationId, timeline: o.timeline,
+    };
+  }
+
+  function mapMessages(items, team) {
+    const out = [];
+    let lastDay = null;
+    for (const m of items) {
+      if (m.draft) continue;
+      const day = dayName(m.createdAt);
+      if (day !== lastDay) { out.push({ day }); lastDay = day; }
+      if (m.type === "ORDER_CARD" && m.order) { out.push({ order: String(m.order.number) }); continue; }
+      const ad = m.meta && m.meta.referral && m.meta.referral.adTitle;
+      out.push({
+        from: m.from, lang: m.lang || undefined, text: m.text || `[${m.type.toLowerCase()}]`, time: hhmm(m.createdAt),
+        latency: m.from === "ai" ? (m.latencyMs || 1000) / 1000 : undefined, by: m.authorId ? team[m.authorId] || "you" : undefined,
+        ad: ad ? `Ad: ${ad}` : undefined, status: m.status, _id: m.id,
+      });
+    }
+    return out;
+  }
+
+  async function load() {
+    const [me, ws, members, convList, orders, comments, leads, dash, products, zones, knowledge, ai, channels] = await Promise.all([
+      get("/auth/me"), get("/workspace"), get("/workspace/members"), get("/conversations?limit=50"), get("/orders?limit=100"),
+      get("/comments?limit=50"), get("/leads"), get("/dashboard?period=7d"), get("/products"), get("/delivery-zones"),
+      get("/ai/knowledge"), get("/ai/settings"), get("/channels"),
+    ]);
+    const team = Object.fromEntries(members.members.map((m) => [m.userId, m.name]));
+    const details = await Promise.all(convList.items.map(async (c) => [await get(`/conversations/${c.id}`), await get(`/conversations/${c.id}/messages?limit=50`)]));
+    const allOrders = orders.items.map((o) => mapOrder(o, team));
+
+    const conversations = details.map(([c, msgs]) => ({
+      id: c.id, name: c.name, initials: c.initials, channel: CH[c.channel], page: c.page, tag: LABEL[c.label], unread: c.unread,
+      awaiting: c.awaiting, ai: c.ai, time: shortTime(c.lastMessageAt), window: c.window ? c.window.label : null,
+      assigneeId: c.assigneeId, contactId: c.contact.id,
+      contact: {
+        phone: c.contact.phone || "Not shared yet", source: c.contact.source || "", firstContact: when(c.contact.firstContactAt),
+        messages: c.contact.messages, orders: c.contact.orders, ltv: taka(c.contact.lifetimePaisa), address: c.contact.address || "",
+      },
+      insight: c.contact.insight || "No insight yet. Press Generate.",
+      messages: mapMessages(msgs.items, team),
+    }));
+    // Orders shown as cards in a chat must exist in D.orders even if older than the list page.
+    const missing = new Set();
+    conversations.forEach((c) => c.messages.forEach((m) => m.order && !allOrders.some((o) => o.id === m.order) && missing.add(m.order)));
+    for (const n of missing) allOrders.push(mapOrder(await get(`/orders/${n}`), team));
+
+    const simulated = { fallback: { lang: "bn-Latn", text: "Ache?" } };
+    conversations.forEach((c) => { if (SIM[c.name]) simulated[c.id] = { text: SIM[c.name] }; });
+
+    const zoneSorted = zones.slice().sort((a, b) => a.chargePaisa - b.chargePaisa);
+    return {
+      workspace: { name: ws.name, place: ws.place || "" },
+      me: { name: me.name, initials: initials(me.name) },
+      team: members.members.map((m) => m.name),
+      teamMembers: members.members.map((m) => ({ id: m.userId, name: m.name })),
+      credits: ws.credits,
+      badges: ws.badges,
+      needsReconnect: channels.filter((c) => c.status === "NEEDS_RECONNECT").map((c) => c.type),
+      channels: {
+        messenger: { label: "Messenger", icon: "ch-messenger" }, instagram: { label: "Instagram", icon: "ch-instagram" },
+        whatsapp: { label: "WhatsApp", icon: "ch-whatsapp" }, telegram: { label: "Telegram", icon: "ch-telegram" }, web: { label: "Website chat", icon: "ch-web" },
+      },
+      products: products.map((p) => ({ sku: p.sku, name: p.name, price: taka(p.pricePaisa), stock: p.stock, _id: p.id })),
+      delivery: { inside: zoneSorted[0] ? taka(zoneSorted[0].chargePaisa) : 0, outside: zoneSorted[1] ? taka(zoneSorted[1].chargePaisa) : 0 },
+      conversations,
+      orders: allOrders,
+      posts: comments.posts.map((p) => ({
+        id: p.id, channel: CH[p.channel], title: p.title, initials: p.initials, time: when(p.postedAt),
+        comments: p.comments.map((k) => ({ id: k.id, name: k.name, lang: k.lang || "en", text: k.text, category: k.category || "Other", reply: k.reply || "", state: { REPLIED: "replied", HIDDEN: "hidden", REVIEW: "review", NEW: "review" }[k.state] || "review", time: shortTime(k.createdAt) })),
+      })),
+      leads: leads.stages.flatMap((s) => s.items.map((l) => ({ _id: l.id, name: l.name, channel: CH[l.channel] || "web", source: l.source || "", stage: STAGE[l.stage], owner: l.owner === "AI" ? "AI" : l.owner.split(" ")[0], note: l.note || "" }))),
+      week: dash.series.map((d) => [d.weekday, d.ai, d.human]),
+      dashboard: dash,
+      knowledge: knowledge.map((k) => ({ title: k.title, type: { CATALOG: "Live from Store", TEXT: "Text", FILE: "File", WEBSITE: "Website" }[k.type], status: { SYNCED: "Synced", INDEXED: "Indexed", INDEXING: "Indexing", PENDING: "Indexing", FAILED: "Failed" }[k.status], updated: k.updatedAt ? dayName(k.updatedAt) : "Live" })),
+      aiSettings: ai,
+      simulated,
+    };
+  }
+
+  // ---------- sign in ----------
+  function loginForm(err) {
+    document.body.insertAdjacentHTML("beforeend", `
+      <div id="dk-login" style="position:fixed;inset:0;display:grid;place-items:center;background:rgba(40,30,20,.35);z-index:100">
+        <form style="background:var(--color-surface,#fff);padding:28px;border-radius:14px;width:min(360px,90vw);display:grid;gap:12px;box-shadow:0 10px 40px rgba(0,0,0,.2)">
+          <h1 style="margin:0;font-size:1.3rem">Sign in to Dakghor</h1>
+          ${err ? `<p style="color:#b3261e;margin:0">${err}</p>` : ""}
+          <label>Email<input class="input" name="email" type="email" value="ayesha@example.com" required style="width:100%"></label>
+          <label>Password<input class="input" name="password" type="password" value="password123" required style="width:100%"></label>
+          <button class="btn" type="submit">Sign in</button>
+          <p class="muted" style="margin:0;font-size:.85rem">Backend: ${BASE}</p>
+        </form>
+      </div>`);
+    return new Promise((resolve) => {
+      document.querySelector("#dk-login form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const f = new FormData(e.target);
+        try {
+          const res = await fetch(API_URL + "/auth/login", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: f.get("email"), password: f.get("password") }) });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.message);
+          store.token = data.accessToken;
+          store.ws = data.user.workspaces[0] && data.user.workspaces[0].id;
+          document.getElementById("dk-login").remove();
+          resolve();
+        } catch (err) {
+          document.getElementById("dk-login").remove();
+          resolve(loginForm(err.message || "Could not reach the backend"));
+        }
+      });
+    });
+  }
+
+  function paintShell(D) {
+    const set = (sel, text) => { const el = document.querySelector(sel); if (el) el.textContent = text; };
+    const nameEl = document.querySelector(".workspace__name");
+    if (nameEl) nameEl.innerHTML = `${D.workspace.name}<span class="workspace__sub">${D.workspace.place}</span>`;
+    set(".workspace__mark", initials(D.workspace.name));
+    set(".credits__row .fig", `${D.credits.used.toLocaleString("en-IN")} of ${D.credits.limit.toLocaleString("en-IN")}`);
+    const meter = document.querySelector(".credits .meter");
+    if (meter) { meter.setAttribute("aria-valuenow", D.credits.used); meter.setAttribute("aria-valuemax", D.credits.limit); meter.querySelector("span").style.setProperty("--v", Math.min(1, D.credits.used / Math.max(1, D.credits.limit))); }
+    set(".dot-count", D.badges.notifications);
+    const av = document.querySelector(".topbar__end .avatar");
+    if (av) { av.textContent = D.me.initials; av.setAttribute("aria-label", `Your account, ${D.me.name}`); }
+  }
+
+  // ---------- refresh and realtime ----------
+  let refreshing = null;
+  async function refresh() {
+    if (refreshing) return refreshing;
+    refreshing = (async () => {
+      const fresh = await load();
+      Object.keys(window.DATA).forEach((k) => delete window.DATA[k]);
+      Object.assign(window.DATA, fresh);
+      paintShell(window.DATA);
+      const busyTyping = document.activeElement && /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName) && document.activeElement.value;
+      if (!busyTyping && window.__route) window.__route();
+    })().finally(() => { refreshing = null; });
+    return refreshing;
+  }
+  let timer;
+  const soon = () => { clearTimeout(timer); timer = setTimeout(refresh, 400); };
+
+  function connectRealtime() {
+    const s = document.createElement("script");
+    s.src = BASE + "/socket.io/socket.io.js";
+    s.onload = () => {
+      const sock = window.io(BASE, { auth: { token: store.token, workspaceId: store.ws } });
+      ["message.created", "message.updated", "conversation.updated", "comment.created", "comment.updated", "order.updated", "lead.updated", "notification.created"].forEach((ev) => sock.on(ev, soon));
+      sock.on("ai.replied", (p) => { window.__toast && window.__toast(`AI replied in ${(p.latencyMs / 1000).toFixed(1)} s.`); });
+    };
+    document.head.appendChild(s);
+  }
+
+  // ---------- actions used by app.js ----------
+  const download = async (path, name) => {
+    const res = await call("GET", path, undefined, true);
+    const url = URL.createObjectURL(await res.blob());
+    if (name) { const a = document.createElement("a"); a.href = url; a.download = name; a.click(); } else window.open(url, "_blank");
+  };
+  window.API = {
+    refresh,
+    send: (convId, text) => post(`/conversations/${convId}/messages`, { text, idempotencyKey: `${convId}-${Date.now()}` }),
+    setAi: (convId, on) => patch(`/conversations/${convId}`, { aiActive: on }),
+    assign: (convId, userId) => patch(`/conversations/${convId}`, { assigneeId: userId || null }),
+    read: (convId) => post(`/conversations/${convId}/read`),
+    simulate: (convId, text) => post(`/conversations/${convId}/simulate`, { text }),
+    lead: (convId) => post(`/conversations/${convId}/lead`, {}),
+    note: (contactId, text) => post(`/contacts/${contactId}/notes`, { text }),
+    insight: (contactId) => post(`/contacts/${contactId}/insight`),
+    comment: (id, action, text) => post(`/comments/${id}/${action}`, text ? { text } : {}),
+    leadStage: (id, stage) => patch(`/leads/${id}`, { stage: stage.toUpperCase() }),
+    bookCourier: (orderUuid) => post(`/orders/${orderUuid}/book-courier`, { provider: "STEADFAST" }),
+    setOrderStatus: (orderUuid, status) => patch(`/orders/${orderUuid}/status`, { status: STATUS_BACK[status] || status }),
+    invoice: (orderUuid) => download(`/orders/${orderUuid}/invoice`),
+    exportCsv: () => download("/reports/orders.csv", "orders.csv"),
+    saveSettings: (s) => patch("/ai/settings", s),
+    playground: (question, tone) => post("/ai/playground", { question, tone }),
+    addKnowledgeText: (title, content) => post("/ai/knowledge", { type: "TEXT", title, content }),
+    signOut: () => { post("/auth/logout").catch(() => {}); store.token = null; location.reload(); },
+  };
+
+  // ---------- boot ----------
+  async function boot() {
+    if (!store.token || !store.ws) await loginForm();
+    let data;
+    try {
+      data = await load();
+    } catch (err) {
+      store.token = null;
+      await loginForm(err.message);
+      data = await load();
+    }
+    window.DATA = data;
+    paintShell(data);
+    const app = document.createElement("script");
+    app.src = "app.js";
+    document.body.appendChild(app);
+    connectRealtime();
+  }
+  boot();
+})();

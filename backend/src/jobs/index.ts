@@ -1,0 +1,75 @@
+import { prisma } from "../lib/prisma.ts";
+import { registerHandler, enqueue } from "../lib/queue.ts";
+import { redisEnabled } from "../lib/redis.ts";
+import { decryptJson } from "../lib/crypto.ts";
+import { parseMetaWebhook } from "../channels/meta.ts";
+import { parseTelegramUpdate } from "../channels/telegram.ts";
+import type { InboundEvent } from "../channels/types.ts";
+import { ingestMessage, sendQueuedMessage } from "../services/inbox.ts";
+import { ingestComment } from "../services/comments.ts";
+import { setOrderStatus } from "../services/orders.ts";
+import { courierFor } from "../couriers/index.ts";
+import { runAiReply, runCommentAi, runInsight } from "../ai/pipeline.ts";
+import { indexKnowledgeSource } from "../ai/knowledge.ts";
+import { Queue } from "bullmq";
+import { createRedis } from "../lib/redis.ts";
+
+/** inbound: turn a stored webhook event into messages and comments. */
+async function processWebhookEvent({ eventId }: { eventId: string }) {
+  const ev = await prisma.webhookEvent.findUnique({ where: { id: eventId } });
+  if (!ev || ev.status === "PROCESSED") return;
+  try {
+    let events: InboundEvent[] = [];
+    const payload = ev.payload as any;
+    if (ev.channelType === "meta") events = parseMetaWebhook(payload);
+    else if (ev.channelType === "telegram") {
+      const m = parseTelegramUpdate(payload.update, payload.botId);
+      if (m) events = [m];
+    } else if (ev.channelType === "widget") events = [payload];
+    for (const e of events) {
+      if (e.kind === "message") await ingestMessage(e);
+      else await ingestComment(e);
+    }
+    await prisma.webhookEvent.update({ where: { id: ev.id }, data: { status: events.length ? "PROCESSED" : "IGNORED" } });
+  } catch (err: any) {
+    await prisma.webhookEvent.update({ where: { id: ev.id }, data: { status: "FAILED", error: String(err?.message ?? err).slice(0, 500) } });
+    throw err;
+  }
+}
+
+/** courier: ask the courier for the status of every open shipment. */
+export async function syncCourierStatuses() {
+  const orders = await prisma.order.findMany({ where: { consignmentId: { not: null }, status: { in: ["PICKUP_BOOKED", "IN_TRANSIT"] }, deletedAt: null }, take: 500 });
+  for (const o of orders) {
+    try {
+      const acct = await prisma.courierAccount.findUnique({ where: { workspaceId_provider: { workspaceId: o.workspaceId, provider: o.courierProvider! } } });
+      if (!acct) continue;
+      const status = await courierFor(o.courierProvider!).status(decryptJson(acct.credentialsEnc), o.consignmentId!);
+      if (status && status !== o.status) await setOrderStatus(o.workspaceId, o.id, status, { type: "SYSTEM" }, `${o.courierProvider} status update`);
+    } catch (err: any) {
+      console.warn(`[courier] status check failed for order ${o.number}: ${err?.message}`);
+    }
+  }
+}
+
+export function registerJobs() {
+  registerHandler("inbound", processWebhookEvent);
+  registerHandler("ai-reply", runAiReply);
+  registerHandler("outbound", ({ messageId }) => sendQueuedMessage(messageId));
+  registerHandler("comments", runCommentAi);
+  registerHandler("knowledge", ({ sourceId }) => indexKnowledgeSource(sourceId));
+  registerHandler("insights", async ({ contactId }) => {
+    await runInsight({ contactId });
+  });
+  registerHandler("courier", () => syncCourierStatuses());
+}
+
+/** Repeating jobs: courier status sync every 30 minutes. */
+export async function scheduleRepeating() {
+  if (redisEnabled) {
+    const q = new Queue("courier", { connection: createRedis() });
+    await q.upsertJobScheduler("courier-sync", { every: 30 * 60_000 }, { name: "courier", data: {} });
+  } else {
+    setInterval(() => enqueue("courier", {}).catch(() => {}), 30 * 60_000).unref();
+  }
+}

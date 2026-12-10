@@ -1,0 +1,5 @@
+node_modules
+dist
+.env
+*.rdb
+.DS_Store

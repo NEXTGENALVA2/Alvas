@@ -1,0 +1,46 @@
+# Local stack: Postgres + Redis (+ the API and worker if you want everything in Docker).
+#   docker compose up -d postgres redis      # just the databases, then `npm run dev`
+#   docker compose up -d --build             # everything
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: dakghor
+      POSTGRES_PASSWORD: dakghor
+      POSTGRES_DB: dakghor
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dakghor"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+
+  api:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://dakghor:dakghor@postgres:5432/dakghor?schema=public
+      REDIS_URL: redis://redis:6379
+      RUN_WORKERS_IN_API: "false"
+      NODE_ENV: production
+    ports: ["4000:4000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+
+  worker:
+    build: .
+    command: ["node", "dist/worker.js"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://dakghor:dakghor@postgres:5432/dakghor?schema=public
+      REDIS_URL: redis://redis:6379
+      NODE_ENV: production
+    depends_on: [api]
+
+volumes:
+  pgdata:
