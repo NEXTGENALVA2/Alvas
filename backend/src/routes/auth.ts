@@ -57,6 +57,8 @@ export default async function authRoutes(app: FastifyInstance) {
           password: z.string().min(8),
           workspaceName: z.string().min(2).optional(),
           place: z.string().optional(),
+          country: z.string().regex(/^[A-Za-z]{2}$/).optional(),
+          currency: z.string().regex(/^[A-Za-z]{3}$/).optional(),
         }),
       },
     },
@@ -65,7 +67,7 @@ export default async function authRoutes(app: FastifyInstance) {
       const email = b.email.toLowerCase();
       if (await prisma.user.findUnique({ where: { email } })) throw conflict("An account with this email already exists");
       const user = await prisma.user.create({ data: { name: b.name, email, phone: b.phone, passwordHash: await bcrypt.hash(b.password, 11) } });
-      const workspace = await createWorkspaceFor(user.id, b.workspaceName ?? `${b.name}'s shop`, b.place);
+      const workspace = await createWorkspaceFor(user.id, b.workspaceName ?? `${b.name}'s shop`, { place: b.place, country: b.country, currency: b.currency });
       const tokens = await issueTokens(app, reply, user);
       return reply.code(201).send({ ...tokens, user: await me(user.id), workspaceId: workspace.id });
     },

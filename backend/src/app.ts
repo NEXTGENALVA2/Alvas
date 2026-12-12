@@ -59,7 +59,7 @@ export async function buildApp() {
   await app.register(multipart, { limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
   await app.register(swagger, {
     openapi: {
-      info: { title: "Dakghor API", version: "0.1.0", description: "AI social inbox, orders and courier for online shops. Send `Authorization: Bearer <accessToken>` and `X-Workspace-Id` on workspace routes. Money is in paisa (৳1 = 100)." },
+      info: { title: "Dakghor API", version: "0.1.0", description: "AI social inbox, orders and courier for online shops. Send `Authorization: Bearer <accessToken>` and `X-Workspace-Id` on workspace routes. Money is in the workspace currency's minor unit (paisa, cents): fields are still named *Paisa." },
       components: { securitySchemes: { bearer: { type: "http", scheme: "bearer" } } },
       security: [{ bearer: [] }],
     },

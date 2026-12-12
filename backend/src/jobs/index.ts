@@ -8,7 +8,7 @@ import type { InboundEvent } from "../channels/types.ts";
 import { ingestMessage, sendQueuedMessage } from "../services/inbox.ts";
 import { ingestComment } from "../services/comments.ts";
 import { setOrderStatus } from "../services/orders.ts";
-import { courierFor } from "../couriers/index.ts";
+import { getProvider, runnerFor } from "../couriers/index.ts";
 import { runAiReply, runCommentAi, runInsight } from "../ai/pipeline.ts";
 import { indexKnowledgeSource } from "../ai/knowledge.ts";
 import { Queue } from "bullmq";
@@ -44,8 +44,10 @@ export async function syncCourierStatuses() {
     try {
       const acct = await prisma.courierAccount.findUnique({ where: { workspaceId_provider: { workspaceId: o.workspaceId, provider: o.courierProvider! } } });
       if (!acct) continue;
-      const status = await courierFor(o.courierProvider!).status(decryptJson(acct.credentialsEnc), o.consignmentId!);
-      if (status && status !== o.status) await setOrderStatus(o.workspaceId, o.id, status, { type: "SYSTEM" }, `${o.courierProvider} status update`);
+      const runner = runnerFor(acct.provider);
+      if (!runner.status) continue;
+      const update = await runner.status(decryptJson(acct.credentialsEnc), o.consignmentId!);
+      if (update?.status && update.status !== o.status) await setOrderStatus(o.workspaceId, o.id, update.status, { type: "SYSTEM" }, `${getProvider(acct.provider).name}: ${update.raw}`);
     } catch (err: any) {
       console.warn(`[courier] status check failed for order ${o.number}: ${err?.message}`);
     }

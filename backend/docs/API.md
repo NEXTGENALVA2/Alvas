@@ -39,7 +39,7 @@ Message `from`: `customer`, `ai`, `human`, `system`. `type: ORDER_CARD` messages
 
 ## Orders
 
-`GET /orders?f=all|open|delivered|returned&q=` (with `counts`), `GET /orders/:id` (uuid or number, includes `timeline`), `PATCH /orders/:id/status { status, note }`, `POST /orders/:id/book-courier { provider }`, `GET /orders/:id/invoice` (printable HTML), `GET /reports/orders.csv`.
+`GET /orders?f=all|open|delivered|returned&q=` (with `counts`), `GET /orders/:id` (uuid or number, includes `timeline`), `PATCH /orders/:id/status { status, note }`, `POST /orders/:id/book-courier { provider? }` (provider key such as `steadfast`; leave out to use the shop's default courier), `GET /orders/:id/invoice` (printable HTML), `GET /reports/orders.csv`.
 
 Statuses: `CONFIRMED → PICKUP_BOOKED → IN_TRANSIT → DELIVERED`, plus `RETURNED`, `CANCELLED`, `PENDING`.
 
@@ -57,7 +57,7 @@ Statuses: `CONFIRMED → PICKUP_BOOKED → IN_TRANSIT → DELIVERED`, plus `RETU
 
 ## Store, inventory, channels, team
 
-Products `GET/POST/PATCH/DELETE /products`, `POST /products/:id/variants`, `POST /products/:id/stock { change }`, `POST /products/import { csv }`. Delivery zones `/delivery-zones`, `GET /delivery-charge?address=`. Couriers `GET /couriers`, `PUT /couriers/:provider`. Channels `GET /channels`, `POST /channels/telegram|meta|web`, `DELETE /channels/:id`. Team `GET /workspace/members`, `POST /workspace/invites`, `POST /invites/accept`, `PATCH|DELETE /workspace/members/:userId`.
+Products `GET/POST/PATCH/DELETE /products`, `POST /products/:id/variants`, `POST /products/:id/stock { change }`, `POST /products/import { csv }`. Delivery zones `/delivery-zones`, `GET /delivery-charge?address=`. Couriers (pluggable and country-aware, see `src/couriers`): `GET /couriers/providers?country=` lists the providers that serve the shop's country with the credential fields each needs; `GET /couriers` lists connected accounts (secrets come back only as `"set"`); `PUT /couriers/:provider { credentials, active, isDefault }` (empty fields keep the saved value); `DELETE /couriers/:provider`. Status webhooks: `POST /webhooks/courier/:provider/:accountId`. Workspace `country` (ISO 3166-1) and `currency` (ISO 4217) are set on signup or `PATCH /workspace`. Channels `GET /channels`, `POST /channels/telegram|meta|web`, `DELETE /channels/:id`. Team `GET /workspace/members`, `POST /workspace/invites`, `POST /invites/accept`, `PATCH|DELETE /workspace/members/:userId`.
 
 ## Realtime (Socket.IO, same port)
 

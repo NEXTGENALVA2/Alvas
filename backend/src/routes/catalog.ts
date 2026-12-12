@@ -3,7 +3,8 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.ts";
 import { badRequest, conflict, notFound } from "../lib/errors.ts";
-import { encryptJson } from "../lib/crypto.ts";
+import { decryptJson, encryptJson } from "../lib/crypto.ts";
+import { cleanCredentials, describeProvider, getProvider, listProviders, servesCountry } from "../couriers/index.ts";
 import { audit } from "../lib/audit.ts";
 import { env } from "../config/env.ts";
 import { deliveryZoneFor } from "../services/orders.ts";
@@ -164,31 +165,82 @@ export default async function catalogRoutes(app: FastifyInstance) {
   });
 
   // ---- courier accounts ----
+  // Couriers are pluggable providers (src/couriers). A shop sees the ones that serve its country.
+  const courierView = (c: { id: string; provider: string; active: boolean; isDefault: boolean; credentialsEnc: string; createdAt: Date }) => {
+    const p = getProvider(c.provider);
+    const creds = decryptJson<Record<string, string>>(c.credentialsEnc);
+    return {
+      id: c.id,
+      provider: p.key,
+      name: p.name,
+      active: c.active,
+      isDefault: c.isDefault,
+      // Secret values never go back to the browser; only whether each field is filled in.
+      credentials: Object.fromEntries(p.credentials.map((f) => [f.key, f.secret ? (creds[f.key] ? "set" : null) : (creds[f.key] ?? null)])),
+      webhookUrl: p.parseWebhook ? `${env.PUBLIC_URL.replace(/\/$/, "")}/api/v1/webhooks/courier/${p.key}/${c.id}` : null,
+      createdAt: c.createdAt,
+    };
+  };
+
+  r.get("/couriers/providers", { onRequest: [app.member()], schema: { tags: ["store"], querystring: z.object({ country: z.string().length(2).optional(), all: z.coerce.boolean().optional() }) } }, async (req) => {
+    const ws = await prisma.workspace.findUniqueOrThrow({ where: { id: req.ctx.workspaceId }, select: { country: true } });
+    return listProviders(req.query.all ? undefined : (req.query.country ?? ws.country)).map(describeProvider);
+  });
+
   r.get("/couriers", { onRequest: [app.member()], schema: { tags: ["store"] } }, async (req) => {
-    const rows = await prisma.courierAccount.findMany({ where: { workspaceId: req.ctx.workspaceId } });
-    return rows.map((c) => ({ id: c.id, provider: c.provider, active: c.active, webhookUrl: `${env.PUBLIC_URL.replace(/\/$/, "")}/api/v1/webhooks/courier/${c.provider.toLowerCase()}/${c.id}`, createdAt: c.createdAt }));
+    const rows = await prisma.courierAccount.findMany({ where: { workspaceId: req.ctx.workspaceId }, orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }] });
+    return rows.map(courierView);
   });
 
   r.put(
     "/couriers/:provider",
     {
       onRequest: [app.member("ADMIN")],
-      schema: { tags: ["store"], params: z.object({ provider: z.enum(["STEADFAST", "PATHAO", "REDX"]) }), body: z.object({ apiKey: z.string().min(4), secretKey: z.string().min(4), webhookToken: z.string().min(8).optional(), active: z.boolean().default(true) }) },
+      schema: {
+        tags: ["store"],
+        params: z.object({ provider: z.string().min(1) }),
+        body: z.object({
+          credentials: z.record(z.string(), z.string()).default({}).describe("Fields listed by GET /couriers/providers. Leave a secret out to keep the saved one."),
+          active: z.boolean().default(true),
+          isDefault: z.boolean().optional(),
+        }),
+      },
     },
     async (req) => {
-      const { active, ...creds } = req.body;
-      const acct = await prisma.courierAccount.upsert({
-        where: { workspaceId_provider: { workspaceId: req.ctx.workspaceId, provider: req.params.provider } },
-        create: { workspaceId: req.ctx.workspaceId, provider: req.params.provider, credentialsEnc: encryptJson(creds), active },
-        update: { credentialsEnc: encryptJson(creds), active },
+      const ws = req.ctx.workspaceId;
+      const p = getProvider(req.params.provider);
+      const country = (await prisma.workspace.findUniqueOrThrow({ where: { id: ws }, select: { country: true } })).country;
+      if (!servesCountry(p, country)) throw badRequest(`${p.name} does not ship from ${country}`);
+      const existing = await prisma.courierAccount.findUnique({ where: { workspaceId_provider: { workspaceId: ws, provider: p.key } } });
+      // Keep saved values for fields the form left empty, so editing one field doesn't wipe the secrets.
+      const merged = { ...(existing ? decryptJson<Record<string, string>>(existing.credentialsEnc) : {}), ...Object.fromEntries(Object.entries(req.body.credentials).filter(([, v]) => v !== "")) };
+      const creds = cleanCredentials(p, merged);
+      const others = await prisma.courierAccount.count({ where: { workspaceId: ws, provider: { not: p.key } } });
+      const isDefault = req.body.isDefault ?? (existing ? existing.isDefault : others === 0);
+      const acct = await prisma.$transaction(async (tx) => {
+        if (isDefault) await tx.courierAccount.updateMany({ where: { workspaceId: ws, provider: { not: p.key } }, data: { isDefault: false } });
+        return tx.courierAccount.upsert({
+          where: { workspaceId_provider: { workspaceId: ws, provider: p.key } },
+          create: { workspaceId: ws, provider: p.key, credentialsEnc: encryptJson(creds), active: req.body.active, isDefault },
+          update: { credentialsEnc: encryptJson(creds), active: req.body.active, isDefault },
+        });
       });
-      await audit(req.ctx.workspaceId, req.ctx.userId, "courier.connect", "CourierAccount", acct.id, { provider: acct.provider });
-      return { id: acct.id, provider: acct.provider, active: acct.active, webhookUrl: `${env.PUBLIC_URL.replace(/\/$/, "")}/api/v1/webhooks/courier/${acct.provider.toLowerCase()}/${acct.id}` };
+      await audit(ws, req.ctx.userId, "courier.connect", "CourierAccount", acct.id, { provider: acct.provider, isDefault });
+      return courierView(acct);
     },
   );
 
-  r.delete("/couriers/:provider", { onRequest: [app.member("ADMIN")], schema: { tags: ["store"], params: z.object({ provider: z.enum(["STEADFAST", "PATHAO", "REDX"]) }) } }, async (req) => {
-    await prisma.courierAccount.deleteMany({ where: { workspaceId: req.ctx.workspaceId, provider: req.params.provider } });
+  r.delete("/couriers/:provider", { onRequest: [app.member("ADMIN")], schema: { tags: ["store"], params: z.object({ provider: z.string().min(1) }) } }, async (req) => {
+    const ws = req.ctx.workspaceId;
+    const key = req.params.provider.toLowerCase();
+    const gone = await prisma.courierAccount.findUnique({ where: { workspaceId_provider: { workspaceId: ws, provider: key } } });
+    if (!gone) throw notFound("Courier account");
+    await prisma.courierAccount.delete({ where: { id: gone.id } });
+    if (gone.isDefault) {
+      const next = await prisma.courierAccount.findFirst({ where: { workspaceId: ws, active: true }, orderBy: { createdAt: "asc" } });
+      if (next) await prisma.courierAccount.update({ where: { id: next.id }, data: { isDefault: true } });
+    }
+    await audit(ws, req.ctx.userId, "courier.disconnect", "CourierAccount", gone.id, { provider: key });
     return { ok: true };
   });
 }

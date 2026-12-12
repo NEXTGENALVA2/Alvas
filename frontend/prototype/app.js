@@ -358,16 +358,16 @@
             <td>${o.status === "Delivered" ? `<span class="pressed pressed--sm">Delivered</span>` : `<span class="chip ${o.status === "Returned" ? "chip--warn" : ""}">${esc(o.status)}</span>`}</td>
             <td class="num fig">${taka(t)}</td>
             <td class="hide-sm muted">${esc(o.created)}</td></tr>`; }).join("")}</tbody></table>`
-          : `<div class="empty"><h2>No returned orders</h2><p>Returns from Steadfast show up here with the reason the courier gave.</p></div>`}</div>
+          : `<div class="empty"><h2>No returned orders</h2><p>Returns from your courier show up here with the reason the courier gave.</p></div>`}</div>
         <aside class="desk-panel" aria-label="Order ${sel.id}">
           ${slipHtml(sel)}
           <ol class="timeline">${STATUS.map((s, i) => { const idx = STATUS.indexOf(sel.status); const done = sel.status === "Returned" ? i < 3 : i <= idx; return `<li data-done="${done}">${done ? icon("i-check", 16) : `<span class="tick"></span>`}<span>${s}</span><span class="muted">${done ? (i === 0 ? esc(sel.created) : "") : ""}</span></li>`; }).join("")}${sel.status === "Returned" ? `<li data-done="true">${icon("i-alert", 16)}<span>Returned: customer refused the parcel</span><span></span></li>` : ""}</ol>
           <p class="muted" style="font-size:var(--text-sm)">Deliver to ${esc(sel.address)}</p>
-          <div class="page__actions">${sel.courier === "Not booked" ? `<button class="btn btn--sm" type="button" data-book>${icon("i-truck", 16)}Book Steadfast pickup</button>` : `<button class="btn btn--quiet btn--sm" type="button" data-print>Print invoice</button>`}<a class="btn btn--plain btn--sm" href="#/messages/${sel.conversationId || (D.conversations.find((c) => c.name === sel.customer) || {}).id || ""}">Open the chat</a></div>
+          <div class="page__actions">${sel.courier === "Not booked" ? `<button class="btn btn--sm" type="button" data-book>${icon("i-truck", 16)}Book courier pickup</button>` : `<button class="btn btn--quiet btn--sm" type="button" data-print>Print invoice</button>`}<a class="btn btn--plain btn--sm" href="#/messages/${sel.conversationId || (D.conversations.find((c) => c.name === sel.customer) || {}).id || ""}">Open the chat</a></div>
         </aside>
       </div></div>`;
     main.querySelectorAll("tr[data-href]").forEach((tr) => tr.addEventListener("click", (e) => { if (e.target.closest("a")) return; location.hash = tr.dataset.href; }));
-    $("[data-book]")?.addEventListener("click", (e) => { const b = e.currentTarget; b.disabled = true; API.bookCourier(sel._id).then(() => { toast(`Steadfast pickup booked for order ${sel.id}.`); return API.refresh(); }).catch((err) => { b.disabled = false; fail(err); }); });
+    $("[data-book]")?.addEventListener("click", (e) => { const b = e.currentTarget; b.disabled = true; API.bookCourier(sel._id).then(() => { toast(`Courier pickup booked for order ${sel.id}.`); return API.refresh(); }).catch((err) => { b.disabled = false; fail(err); }); });
     $("[data-print]")?.addEventListener("click", () => API.invoice(sel._id).catch(fail));
     $("[data-export]")?.addEventListener("click", () => API.exportCsv().then(() => toast("orders.csv downloaded.")).catch(fail));
   }
@@ -503,7 +503,7 @@
   /* ---------- later modules ---------- */
   const LATER = {
     inventory: ["Inventory", "phase 2", ["Products, variants and stock", "Low-stock alerts the AI respects", "Import from a CSV"]],
-    store: ["Store", "phase 2", ["Delivery zones and charges", "Courier accounts: Steadfast, Pathao, RedX", "The catalog the AI quotes from"]],
+    store: ["Store", "phase 2", ["Delivery zones and charges", "Courier accounts for your country (Steadfast and Pathao in Bangladesh, local carriers elsewhere)", "The catalog the AI quotes from"]],
     posts: ["Posts", "phase 3", ["Write once, post to every page", "A calendar of scheduled posts", "Suggested times to post"]],
     marketing: ["Marketing", "phase 3", ["Broadcasts to a segment", "WhatsApp templates", "Follow-up for ad leads"]],
     automation: ["Automation", "phase 2", ["Keyword replies", "Business hours", "Rules for handing over to people"]],

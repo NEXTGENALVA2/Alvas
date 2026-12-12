@@ -108,12 +108,6 @@ enum PaymentMode {
   CARD
 }
 
-enum CourierProvider {
-  STEADFAST
-  PATHAO
-  REDX
-}
-
 enum ActorType {
   AI
   HUMAN
@@ -190,7 +184,10 @@ model Workspace {
   place     String?
   slug      String   @unique
   plan      String   @default("starter")
+  /// ISO 3166-1 alpha-2. Decides which couriers and payment gateways the shop can connect.
+  country   String   @default("BD")
   timezone  String   @default("Asia/Dhaka")
+  /// ISO 4217. Money columns named *Paisa hold this currency's minor unit (paisa, cents...).
   currency  String   @default("BDT")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -543,7 +540,7 @@ model Order {
   subtotalPaisa       Int
   deliveryChargePaisa Int
   totalPaisa          Int
-  courierProvider     CourierProvider?
+  courierProvider     String? // courier provider key, e.g. "steadfast"
   consignmentId       String?
   trackingCode        String?
   createdByType       ActorType        @default(HUMAN)
@@ -598,9 +595,10 @@ model OrderEvent {
 model CourierAccount {
   id             String          @id @default(uuid())
   workspaceId    String
-  provider       CourierProvider
-  credentialsEnc String // encrypted JSON: api key, secret
-  active         Boolean         @default(true)
+  provider       String // provider key from src/couriers/registry.ts, e.g. "steadfast"
+  credentialsEnc String // encrypted JSON, fields defined by the provider
+  active         Boolean  @default(true)
+  isDefault      Boolean  @default(false) // used for AI auto-booking and when no provider is named
   createdAt      DateTime        @default(now())
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)

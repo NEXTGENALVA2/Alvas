@@ -70,7 +70,7 @@
       id: String(o.number), _id: o.id, customer: o.customerName, channel: CH[o.channel] || "web",
       items: o.items.map((i) => [i.name, i.quantity, taka(i.unitPricePaisa)]), delivery: taka(o.deliveryChargePaisa),
       payment: PAY[o.paymentMode] || o.paymentMode, status: STATUS[o.status] || o.status,
-      courier: o.courier ? o.courier[0] + o.courier.slice(1).toLowerCase() : "Not booked", tracking: o.trackingCode || "",
+      courier: o.courierName || (o.courier ? o.courier[0].toUpperCase() + o.courier.slice(1) : "Not booked"), tracking: o.trackingCode || "",
       created: when(o.createdAt), by: o.createdBy === "AI" ? "AI" : team[o.createdById] || "Team", address: o.address,
       conversationId: o.conversationId, timeline: o.timeline,
     };
@@ -245,7 +245,7 @@
     insight: (contactId) => post(`/contacts/${contactId}/insight`),
     comment: (id, action, text) => post(`/comments/${id}/${action}`, text ? { text } : {}),
     leadStage: (id, stage) => patch(`/leads/${id}`, { stage: stage.toUpperCase() }),
-    bookCourier: (orderUuid) => post(`/orders/${orderUuid}/book-courier`, { provider: "STEADFAST" }),
+    bookCourier: (orderUuid) => post(`/orders/${orderUuid}/book-courier`, {}),
     setOrderStatus: (orderUuid, status) => patch(`/orders/${orderUuid}/status`, { status: STATUS_BACK[status] || status }),
     invoice: (orderUuid) => download(`/orders/${orderUuid}/invoice`),
     exportCsv: () => download("/reports/orders.csv", "orders.csv"),

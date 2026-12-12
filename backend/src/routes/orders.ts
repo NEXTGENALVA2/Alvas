@@ -113,8 +113,8 @@ export default async function orderRoutes(app: FastifyInstance) {
 
   r.post(
     "/orders/:id/book-courier",
-    { onRequest: [app.member("AGENT")], schema: { tags: ["orders"], params: IdParam, body: z.object({ provider: z.enum(["STEADFAST", "PATHAO", "REDX"]).default("STEADFAST") }).nullish() } },
-    async (req) => serializeOrder(await bookCourier(req.ctx.workspaceId, req.params.id, req.body?.provider ?? "STEADFAST", { type: "HUMAN", id: req.ctx.userId })),
+    { onRequest: [app.member("AGENT")], schema: { tags: ["orders"], params: IdParam, body: z.object({ provider: z.string().min(1).optional().describe("Courier key such as steadfast. Leave out to use the default courier.") }).nullish() } },
+    async (req) => serializeOrder(await bookCourier(req.ctx.workspaceId, req.params.id, req.body?.provider, { type: "HUMAN", id: req.ctx.userId })),
   );
 
   /** Printable invoice (HTML). The browser's print dialog turns it into a PDF. */

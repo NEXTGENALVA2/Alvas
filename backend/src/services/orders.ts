@@ -2,9 +2,9 @@ import { prisma } from "../lib/prisma.ts";
 import { badRequest, notFound, conflict } from "../lib/errors.ts";
 import { emitToWorkspace } from "../lib/realtime.ts";
 import { decryptJson } from "../lib/crypto.ts";
-import { courierFor } from "../couriers/index.ts";
+import { getProvider, runnerFor, servesCountry } from "../couriers/index.ts";
 import { formatTaka } from "../lib/money.ts";
-import type { ActorType, CourierProvider, OrderStatus, PaymentMode } from "../generated/prisma/enums.ts";
+import type { ActorType, OrderStatus, PaymentMode } from "../generated/prisma/enums.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 
 export const orderInclude = { items: true, events: { orderBy: { createdAt: "asc" } } } satisfies Prisma.OrderInclude;
@@ -160,30 +160,46 @@ export async function setOrderStatus(workspaceId: string, orderId: string, statu
   return updated;
 }
 
-export async function bookCourier(workspaceId: string, orderId: string, provider: CourierProvider, actor: { type: ActorType; id?: string | null }) {
-  const order = await prisma.order.findFirst({ where: { id: orderId, workspaceId, deletedAt: null } });
+/** The account to book with: the one named, else the workspace's default, else its first active account. */
+export async function courierAccountFor(workspaceId: string, providerKey?: string | null) {
+  if (providerKey) {
+    const p = getProvider(providerKey);
+    const a = await prisma.courierAccount.findUnique({ where: { workspaceId_provider: { workspaceId, provider: p.key } } });
+    if (!a || !a.active) throw badRequest(`Connect your ${p.name} account in Store settings first`);
+    return a;
+  }
+  const a = await prisma.courierAccount.findFirst({ where: { workspaceId, active: true }, orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }] });
+  if (!a) throw badRequest("Connect a courier in Store settings first");
+  return a;
+}
+
+export async function bookCourier(workspaceId: string, orderId: string, providerKey: string | null | undefined, actor: { type: ActorType; id?: string | null }) {
+  const order = await prisma.order.findFirst({ where: { id: orderId, workspaceId, deletedAt: null }, include: { workspace: { select: { country: true, currency: true } } } });
   if (!order) throw notFound("Order");
   if (order.consignmentId) throw conflict(`Order ${order.number} is already booked with ${order.courierProvider}`);
   if (!order.phone) throw badRequest("The order needs a phone number before booking a courier");
-  const account = await prisma.courierAccount.findUnique({ where: { workspaceId_provider: { workspaceId, provider } } });
-  if (!account || !account.active) throw badRequest(`Connect your ${provider} account in Store settings first`);
+  const account = await courierAccountFor(workspaceId, providerKey);
+  const provider = getProvider(account.provider);
+  const { country, currency } = order.workspace;
+  if (!servesCountry(provider, country)) throw badRequest(`${provider.name} does not ship from ${country}`);
+  const cod = order.paymentMode === "COD" ? { amountMinor: order.totalPaisa, currency } : null;
+  if (cod && !provider.capabilities.cod) throw badRequest(`${provider.name} cannot collect cash on delivery. Mark the order as prepaid or pick another courier.`);
+  if (cod && provider.codCurrencies?.length && !provider.codCurrencies.includes(currency)) throw badRequest(`${provider.name} collects cash on delivery in ${provider.codCurrencies.join(", ")} only`);
   const creds = decryptJson<Record<string, string>>(account.credentialsEnc);
-  const res = await courierFor(provider).book(creds, {
-    invoice: String(order.number),
-    name: order.customerName,
-    phone: order.phone,
-    address: order.address,
-    codAmountTaka: order.paymentMode === "COD" ? order.totalPaisa / 100 : 0,
+  const res = await runnerFor(provider.key).book(creds, {
+    reference: String(order.number),
+    recipient: { name: order.customerName, phone: order.phone, address: { line1: order.address, country } },
+    cod,
     note: order.note ?? undefined,
   });
   const updated = await prisma.order.update({
     where: { id: orderId },
     data: {
-      courierProvider: provider,
+      courierProvider: provider.key,
       consignmentId: res.consignmentId,
       trackingCode: res.trackingCode,
       status: "PICKUP_BOOKED",
-      events: { create: { status: "PICKUP_BOOKED", note: `${provider} pickup booked, tracking ${res.trackingCode}`, actorType: actor.type, actorId: actor.id ?? null } },
+      events: { create: { status: "PICKUP_BOOKED", note: `${provider.name} pickup booked, tracking ${res.trackingCode}`, actorType: actor.type, actorId: actor.id ?? null } },
     },
     include: orderInclude,
   });
@@ -196,6 +212,15 @@ export async function getOrder(workspaceId: string, orderId: string) {
   if (!o) throw notFound("Order");
   return o;
 }
+
+const courierName = (key: string | null) => {
+  if (!key) return null;
+  try {
+    return getProvider(key).name;
+  } catch {
+    return key;
+  }
+};
 
 export function serializeOrder(o: OrderFull) {
   return {
@@ -214,6 +239,7 @@ export function serializeOrder(o: OrderFull) {
     deliveryChargePaisa: o.deliveryChargePaisa,
     totalPaisa: o.totalPaisa,
     courier: o.courierProvider,
+    courierName: courierName(o.courierProvider),
     consignmentId: o.consignmentId,
     trackingCode: o.trackingCode,
     createdBy: o.createdByType,

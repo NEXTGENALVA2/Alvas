@@ -118,7 +118,7 @@ export async function runAiReply({ conversationId, triggerMessageId }: { convers
       orderNote = `Order #${order.number}`;
       await notify(workspaceId, { type: "order", title: `AI placed order #${order.number}`, body: `${order.customerName}, ৳${order.totalPaisa / 100}`, link: `/orders/${order.id}` });
       // Auto-book the courier when the shop has one connected and auto-booking on.
-      const courier = await prisma.courierAccount.findFirst({ where: { workspaceId, active: true } });
+      const courier = await prisma.courierAccount.findFirst({ where: { workspaceId, active: true }, orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }] });
       if (courier) {
         try {
           await bookCourier(workspaceId, order.id, courier.provider, { type: "AI" });

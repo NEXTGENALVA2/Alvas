@@ -8,14 +8,20 @@ import { creditsLeft } from "../lib/usage.ts";
 import { audit } from "../lib/audit.ts";
 import { env } from "../config/env.ts";
 import { createWorkspaceFor } from "../services/workspace.ts";
+import { isTimeZone } from "../lib/locale.ts";
+
+const CountryZ = z.string().regex(/^[A-Za-z]{2}$/, "Use a two-letter country code such as BD or US").transform((s) => s.toUpperCase());
+const CurrencyZ = z.string().regex(/^[A-Za-z]{3}$/, "Use a three-letter currency code such as BDT or USD").transform((s) => s.toUpperCase());
+const TimeZoneZ = z.string().refine(isTimeZone, "Unknown time zone");
 
 const RoleZ = z.enum(["OWNER", "ADMIN", "AGENT", "VIEWER"]);
 
 export default async function workspaceRoutes(app: FastifyInstance) {
   const r = app.withTypeProvider<ZodTypeProvider>();
 
-  r.post("/workspaces", { onRequest: [app.authenticate], schema: { tags: ["workspace"], body: z.object({ name: z.string().min(2), place: z.string().optional() }) } }, async (req, reply) => {
-    const ws = await createWorkspaceFor(req.user.sub, req.body.name, req.body.place);
+  r.post("/workspaces", { onRequest: [app.authenticate], schema: { tags: ["workspace"], body: z.object({ name: z.string().min(2), place: z.string().optional(), country: CountryZ.optional(), currency: CurrencyZ.optional(), timezone: TimeZoneZ.optional() }) } }, async (req, reply) => {
+    const { name, ...opts } = req.body;
+    const ws = await createWorkspaceFor(req.user.sub, name, opts);
     return reply.code(201).send(ws);
   });
 
@@ -34,7 +40,7 @@ export default async function workspaceRoutes(app: FastifyInstance) {
 
   r.patch(
     "/workspace",
-    { onRequest: [app.member("ADMIN")], schema: { tags: ["workspace"], body: z.object({ name: z.string().min(2).optional(), place: z.string().optional(), timezone: z.string().optional() }) } },
+    { onRequest: [app.member("ADMIN")], schema: { tags: ["workspace"], body: z.object({ name: z.string().min(2).optional(), place: z.string().optional(), country: CountryZ.optional(), currency: CurrencyZ.optional(), timezone: TimeZoneZ.optional() }) } },
     async (req) => {
       const ws = await prisma.workspace.update({ where: { id: req.ctx.workspaceId }, data: req.body });
       await audit(req.ctx.workspaceId, req.ctx.userId, "workspace.update", "Workspace", ws.id, req.body);

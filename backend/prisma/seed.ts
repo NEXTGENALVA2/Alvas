@@ -50,7 +50,7 @@ async function main() {
 
   // Usage so the sidebar meter shows 6,200 of 10,000 like the prototype.
   await prisma.usageRecord.create({ data: { workspaceId: W, period: new Date().toISOString().slice(0, 7), aiCredits: 6200, messages: 0 } });
-  await prisma.courierAccount.create({ data: { workspaceId: W, provider: "STEADFAST", credentialsEnc: encryptJson({ apiKey: "demo-key", secretKey: "demo-secret", webhookToken: "demo-webhook-token" }) } });
+  await prisma.courierAccount.create({ data: { workspaceId: W, provider: "steadfast", isDefault: true, credentialsEnc: encryptJson({ apiKey: "demo-key", secretKey: "demo-secret", webhookToken: "demo-webhook-token" }) } });
 
   const channels: Record<string, { id: string; type: ChannelType }> = {};
   for (const [key, type, name, externalId] of [
@@ -222,7 +222,7 @@ async function main() {
     const created = await prisma.order.create({
       data: {
         workspaceId: W, number: o.n, contactId, conversationId: o.conv ? convIds[o.conv] : null, channelType: o.ch, status: o.status, paymentMode: o.pay, customerName: o.who, phone: o.phone, address: o.address,
-        subtotalPaisa: subtotal, deliveryChargePaisa: o.delivery * 100, totalPaisa: subtotal + o.delivery * 100, courierProvider: o.tracking ? "STEADFAST" : null,
+        subtotalPaisa: subtotal, deliveryChargePaisa: o.delivery * 100, totalPaisa: subtotal + o.delivery * 100, courierProvider: o.tracking ? "steadfast" : null,
         consignmentId: o.tracking ? `DEMO-${o.n}` : null, trackingCode: o.tracking ?? null, createdByType: o.by, createdById: o.by === "HUMAN" ? rahat.id : null, createdAt: o.at,
         items: { create: o.items.map(([name, q]) => ({ name, quantity: q, unitPricePaisa: prices[name] * 100, productId: products[name] })) },
         events: { create: steps.map((s, i) => ({ status: s, actorType: i === 0 ? o.by : "SYSTEM", note: s === "RETURNED" ? "Returned: customer refused the parcel" : null, createdAt: new Date(o.at.getTime() + i * 3600_000) })) },
