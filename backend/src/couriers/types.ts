@@ -42,6 +42,8 @@ export interface CredentialField {
   secret: boolean;
   required: boolean;
   help?: string;
+  /** When set, the UI shows a picker with these values (for example ["sandbox", "live"]). */
+  options?: string[];
 }
 
 export interface Address {
@@ -62,6 +64,8 @@ export interface BookingInput {
   cod: { amountMinor: number; currency: string } | null;
   parcel?: { weightGrams?: number; items?: number; description?: string };
   note?: string;
+  /** A tracking number the shop already has (booked by phone or on the courier's own site). Used by the manual provider. */
+  trackingCode?: string;
 }
 
 export interface BookingResult {
@@ -84,4 +88,5 @@ export interface ShipmentUpdate {
 export interface WebhookRequest {
   headers: Record<string, string | string[] | undefined>;
   body: unknown;
+  query?: Record<string, string | undefined>;
 }

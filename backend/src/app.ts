@@ -23,6 +23,13 @@ import catalogRoutes from "./routes/catalog.ts";
 import aiRoutes from "./routes/ai.ts";
 import dashboardRoutes from "./routes/dashboard.ts";
 import widgetRoutes from "./routes/widget.ts";
+import integrationRoutes from "./routes/integrations.ts";
+import payRoutes from "./routes/pay.ts";
+import posRoutes from "./routes/pos.ts";
+import accountRoutes from "./routes/accounts.ts";
+import adsRoutes from "./routes/ads.ts";
+import callRoutes, { voiceWebhookRoutes } from "./routes/calls.ts";
+import siteRoutes, { refreshDomains, rewriteForDomain, storefrontApi, storefrontRoutes } from "./routes/sites.ts";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -36,6 +43,8 @@ export async function buildApp() {
     trustProxy: true,
     bodyLimit: 5 * 1024 * 1024,
     genReqId: () => crypto.randomUUID(),
+    // Shops on their own domain: shop.example.com/about is served as /s/<slug>/about.
+    rewriteUrl: (req) => rewriteForDomain(req.headers.host, req.url ?? "/"),
   });
 
   // Keep the raw body: webhook signatures are computed over the exact bytes.
@@ -48,6 +57,12 @@ export async function buildApp() {
       err.statusCode = 400;
       done(err, undefined);
     }
+  });
+
+  // Payment gateways (SSLCommerz, aamarPay) and phone providers (Twilio) post HTML forms.
+  app.addContentTypeParser("application/x-www-form-urlencoded", { parseAs: "buffer" }, (req, body, done) => {
+    (req as any).rawBody = body;
+    done(null, Object.fromEntries(new URLSearchParams(body.toString("utf8"))));
   });
 
   app.setValidatorCompiler(validatorCompiler);
@@ -86,7 +101,7 @@ export async function buildApp() {
 
   await app.register(
     async (api) => {
-      for (const routes of [authRoutes, workspaceRoutes, channelRoutes, webhookRoutes, conversationRoutes, contactRoutes, commentRoutes, leadRoutes, orderRoutes, catalogRoutes, aiRoutes, dashboardRoutes, widgetRoutes]) {
+      for (const routes of [authRoutes, workspaceRoutes, channelRoutes, webhookRoutes, conversationRoutes, contactRoutes, commentRoutes, leadRoutes, orderRoutes, catalogRoutes, aiRoutes, dashboardRoutes, widgetRoutes, integrationRoutes, payRoutes, posRoutes, accountRoutes, adsRoutes, callRoutes, voiceWebhookRoutes, siteRoutes, storefrontApi]) {
         await api.register(routes);
       }
     },
@@ -94,6 +109,10 @@ export async function buildApp() {
   );
   // widget.js is served at the root too, so the embed URL stays short.
   app.get("/widget.js", (_req, reply) => reply.redirect("/api/v1/widget.js"));
+  // Published websites from the website builder.
+  await app.register(storefrontRoutes);
+  await refreshDomains().catch(() => {});
+  setInterval(() => refreshDomains().catch(() => {}), 60_000).unref();
 
   return app;
 }

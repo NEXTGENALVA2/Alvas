@@ -15,10 +15,10 @@
   /* ---------- navigation ---------- */
   const NAV = [
     { label: "Conversations", items: [["messages", "Messages", "i-inbox"], ["comments", "Comments", "i-comment"]] },
-    { label: "Sell", items: [["orders", "Orders", "i-box"], ["leads", "Leads", "i-lead"], ["inventory", "Inventory", "i-stack", "later"], ["store", "Store", "i-store", "later"]] },
-    { label: "Grow", items: [["posts", "Posts", "i-post", "later"], ["marketing", "Marketing", "i-megaphone", "later"], ["automation", "Automation", "i-flow", "later"]] },
-    { label: "Understand", items: [["dashboard", "Dashboard", "i-grid"], ["reports", "Reports", "i-chart", "later"], ["calls", "Call center", "i-phone", "later"]] },
-    { label: "Workspace", items: [["settings", "AI and brand voice", "i-gear"]] }
+    { label: "Sell", items: [["orders", "Orders", "i-box"], ["pos", "Point of sale", "i-register"], ["leads", "Leads", "i-lead"], ["inventory", "Inventory", "i-stack"], ["website", "Website", "i-globe"]] },
+    { label: "Grow", items: [["ads", "Ads manager", "i-megaphone"], ["posts", "Posts", "i-post", "later"], ["automation", "Automation", "i-flow", "later"]] },
+    { label: "Understand", items: [["dashboard", "Dashboard", "i-grid"], ["reports", "Profit and loss", "i-chart"], ["calls", "Call center", "i-phone"]] },
+    { label: "Workspace", items: [["store", "Couriers and payments", "i-store"], ["settings", "AI and brand voice", "i-gear"]] }
   ];
   const unreadTotal = () => D.conversations.reduce((n, c) => n + c.unread, 0);
   const reviewTotal = () => D.posts.flatMap((p) => p.comments).filter((k) => k.state === "review").length;
@@ -44,7 +44,7 @@
     drawNav(r.mod);
     closeNav();
     const screens = { messages: inbox, comments, orders, leads, dashboard, settings };
-    const fn = screens[r.mod] || later;
+    const fn = screens[r.mod] || (window.SCREENS && window.SCREENS[r.mod]) || later;
     if (!state.loaded.has(r.mod)) {
       main.innerHTML = skeletonPage(r.mod);
       state.loaded.add(r.mod);
@@ -250,7 +250,10 @@
       const t = e.currentTarget, text = t.value.trim(); if (!text) return;
       API.note(c.contactId, text).then(() => { t.value = ""; toast("Note saved for the team."); }).catch(fail);
     });
-    $("[data-call]")?.addEventListener("click", () => toast(`Calling ${c.contact.phone}. Calls arrive in phase 4; this is a placeholder.`));
+    $("[data-call]")?.addEventListener("click", () => {
+      if (!/\d{5,}/.test(c.contact.phone || "")) { toast(`${c.name} has not shared a phone number yet.`); return; }
+      window.SCREENS && window.SCREENS.dial ? window.SCREENS.dial(c.contact.phone, c.contactId, c.name) : toast("Open the Call center to set up calling.");
+    });
     document.querySelectorAll("[data-qa]").forEach((b) => b.addEventListener("click", () => {
       const k = b.dataset.qa;
       const latest = D.orders.find((o) => o.conversationId === c.id);
@@ -363,11 +366,35 @@
           ${slipHtml(sel)}
           <ol class="timeline">${STATUS.map((s, i) => { const idx = STATUS.indexOf(sel.status); const done = sel.status === "Returned" ? i < 3 : i <= idx; return `<li data-done="${done}">${done ? icon("i-check", 16) : `<span class="tick"></span>`}<span>${s}</span><span class="muted">${done ? (i === 0 ? esc(sel.created) : "") : ""}</span></li>`; }).join("")}${sel.status === "Returned" ? `<li data-done="true">${icon("i-alert", 16)}<span>Returned: customer refused the parcel</span><span></span></li>` : ""}</ol>
           <p class="muted" style="font-size:var(--text-sm)">Deliver to ${esc(sel.address)}</p>
-          <div class="page__actions">${sel.courier === "Not booked" ? `<button class="btn btn--sm" type="button" data-book>${icon("i-truck", 16)}Book courier pickup</button>` : `<button class="btn btn--quiet btn--sm" type="button" data-print>Print invoice</button>`}<a class="btn btn--plain btn--sm" href="#/messages/${sel.conversationId || (D.conversations.find((c) => c.name === sel.customer) || {}).id || ""}">Open the chat</a></div>
+          <p class="pay-state" data-state="${esc(sel.paymentStatus)}">${sel.paymentStatus === "PAID" ? `${icon("i-check", 14)}Paid in full` : sel.paymentStatus === "PARTIAL" ? `Part paid, ${taka(sel.due)} still due` : sel.source === "POS" ? "Unpaid" : `${taka(sel.due)} to collect`}${sel.source !== "ONLINE" ? ` <span class="chip chip--quiet">${sel.source === "POS" ? "Shop counter" : "Website"}</span>` : ""}</p>
+          <div class="page__actions">${sel.courier === "Not booked" && sel.source !== "POS" ? `<select class="select courier-pick" id="courier-pick" aria-label="Courier"><option value="">Default courier</option></select><button class="btn btn--sm" type="button" data-book>${icon("i-truck", 16)}Book courier pickup</button>` : `<button class="btn btn--quiet btn--sm" type="button" data-print>Print invoice</button>`}<a class="btn btn--plain btn--sm" href="#/messages/${sel.conversationId || (D.conversations.find((c) => c.name === sel.customer) || {}).id || ""}">Open the chat</a></div>
+          ${sel.due > 0 && !["Returned", "Cancelled"].includes(sel.status) ? `<div class="page__actions"><button class="btn btn--quiet btn--sm" type="button" data-paylink>Send payment link</button><button class="btn btn--plain btn--sm" type="button" data-record>Record a payment</button></div>` : ""}
         </aside>
       </div></div>`;
     main.querySelectorAll("tr[data-href]").forEach((tr) => tr.addEventListener("click", (e) => { if (e.target.closest("a")) return; location.hash = tr.dataset.href; }));
-    $("[data-book]")?.addEventListener("click", (e) => { const b = e.currentTarget; b.disabled = true; API.bookCourier(sel._id).then(() => { toast(`Courier pickup booked for order ${sel.id}.`); return API.refresh(); }).catch((err) => { b.disabled = false; fail(err); }); });
+    const courierPick = $("#courier-pick");
+    if (courierPick) API.get("/couriers").then((list) => { courierPick.innerHTML = list.filter((c) => c.active).map((c) => `<option value="${esc(c.provider)}" ${c.isDefault ? "selected" : ""}>${esc(c.provider === "manual" ? (c.credentials.courierName || c.name) : c.name)}</option>`).join("") || `<option value="">No courier connected</option>`; }).catch(() => {});
+    $("[data-book]")?.addEventListener("click", (e) => {
+      const b = e.currentTarget, provider = courierPick && courierPick.value ? courierPick.value : undefined, body = { provider };
+      if (provider === "manual") { const code = (prompt("Tracking number from the courier") || "").trim(); if (!code) return; body.trackingCode = code; }
+      b.disabled = true;
+      API.post(`/orders/${sel._id}/book-courier`, body).then(() => { toast(`Courier pickup booked for order ${sel.id}.`); return API.refresh(); }).catch((err) => { b.disabled = false; fail(err); });
+    });
+    $("[data-paylink]")?.addEventListener("click", async (e) => {
+      const b = e.currentTarget; b.disabled = true;
+      try {
+        const r = await API.post(`/orders/${sel._id}/payment-link`, {});
+        if (sel.conversationId) { await API.send(sel.conversationId, r.message); toast(`Payment link sent to ${sel.customer} in the chat.`); }
+        else { await navigator.clipboard?.writeText(r.url).catch(() => {}); toast("Payment link copied. Paste it to the customer."); }
+        if (!r.gateways.length) toast(`No gateway is set up for customers in ${r.country}. Connect one in Couriers and payments.`);
+      } catch (err) { fail(err); } finally { b.disabled = false; }
+    });
+    $("[data-record]")?.addEventListener("click", () => {
+      const amount = Number(prompt(`Amount received for order ${sel.id} (৳, due ${sel.due})`, sel.due)); if (!amount) return;
+      const method = (prompt("How? cash, bkash, nagad, bank or card", "bkash") || "").trim().toLowerCase(); if (!method) return;
+      const trx = (prompt("Transaction ID (optional)") || "").trim();
+      API.post(`/orders/${sel._id}/payments`, { method: ["cash", "card", "bkash", "nagad", "rocket", "bank"].includes(method) ? method : "other", amount, transactionId: trx || undefined }).then(() => { toast("Payment recorded."); return API.refresh(); }).catch(fail);
+    });
     $("[data-print]")?.addEventListener("click", () => API.invoice(sel._id).catch(fail));
     $("[data-export]")?.addEventListener("click", () => API.exportCsv().then(() => toast("orders.csv downloaded.")).catch(fail));
   }
@@ -579,5 +606,6 @@
   $("#simulate-btn").addEventListener("click", simulate);
   addEventListener("hashchange", route);
   window.__route = route; window.__toast = toast;
+  window.UI = { $, esc, taka, icon, toast, fail, main, wait, debounce, now, drawNav, parse };
   route();
 })();

@@ -54,7 +54,7 @@ export default async function webhookRoutes(app: FastifyInstance) {
     if (!acct || acct.provider !== req.params.provider.toLowerCase()) throw notFound("Courier account");
     const provider = getProvider(acct.provider);
     if (!provider.parseWebhook) throw notFound("Webhook");
-    const update = provider.parseWebhook(decryptJson<Record<string, string>>(acct.credentialsEnc), { headers: req.headers, body: req.body });
+    const update = provider.parseWebhook(decryptJson<Record<string, string>>(acct.credentialsEnc), { headers: req.headers, body: req.body, query: req.query as Record<string, string> });
     if (update?.status) {
       const or = [update.consignmentId ? { consignmentId: update.consignmentId } : null, update.reference && Number(update.reference) ? { number: Number(update.reference) } : null].filter((x) => x !== null);
       const order = or.length ? await prisma.order.findFirst({ where: { workspaceId: acct.workspaceId, OR: or } }) : null;

@@ -12,6 +12,7 @@ import { getProvider, runnerFor } from "../couriers/index.ts";
 import { runAiReply, runCommentAi, runInsight } from "../ai/pipeline.ts";
 import { indexKnowledgeSource } from "../ai/knowledge.ts";
 import { Queue } from "bullmq";
+import { syncAllAds } from "../routes/ads.ts";
 import { createRedis } from "../lib/redis.ts";
 
 /** inbound: turn a stored webhook event into messages and comments. */
@@ -64,6 +65,7 @@ export function registerJobs() {
     await runInsight({ contactId });
   });
   registerHandler("courier", () => syncCourierStatuses());
+  registerHandler("ads", () => syncAllAds());
 }
 
 /** Repeating jobs: courier status sync every 30 minutes. */
@@ -71,7 +73,10 @@ export async function scheduleRepeating() {
   if (redisEnabled) {
     const q = new Queue("courier", { connection: createRedis() });
     await q.upsertJobScheduler("courier-sync", { every: 30 * 60_000 }, { name: "courier", data: {} });
+    const ads = new Queue("ads", { connection: createRedis() });
+    await ads.upsertJobScheduler("ads-sync", { every: 6 * 3600_000 }, { name: "ads", data: {} });
   } else {
     setInterval(() => enqueue("courier", {}).catch(() => {}), 30 * 60_000).unref();
+    setInterval(() => enqueue("ads", {}).catch(() => {}), 6 * 3600_000).unref();
   }
 }

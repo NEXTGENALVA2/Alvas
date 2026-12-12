@@ -16,7 +16,9 @@ export type RealtimeEvent =
   | "order.updated"
   | "lead.updated"
   | "notification.created"
-  | "ai.replied";
+  | "ai.replied"
+  | "call.incoming"
+  | "call.updated";
 
 let io: Server | null = null;
 let emitter: Emitter | null = null;

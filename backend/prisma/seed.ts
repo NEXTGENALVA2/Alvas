@@ -67,14 +67,16 @@ async function main() {
   }
 
   const products: Record<string, string> = {};
-  for (const [sku, name, price, stock] of [
-    ["PB-20K", "Power bank 20000mAh, 22.5W", 2450, 38],
-    ["TWS-PRO", "Wireless earbuds Pro", 1850, 12],
-    ["GAN-65", "GaN charger 65W, 3 ports", 1650, 4],
-    ["CBL-C1", "Type-C cable, 1 m braided", 350, 140],
-    ["WCH-S2", "Smart watch S2", 3200, 0],
+  const costs: Record<string, number> = {};
+  for (const [sku, name, price, stock, cost, barcode, description] of [
+    ["PB-20K", "Power bank 20000mAh, 22.5W", 2450, 38, 1780, "8941100000011", "20000mAh with 22.5W fast charging. Charges a phone about four times. 1-year warranty."],
+    ["TWS-PRO", "Wireless earbuds Pro", 1850, 12, 1150, "8941100000028", "Noise cancelling earbuds with 30 hours of battery including the case. 6-month replacement warranty."],
+    ["GAN-65", "GaN charger 65W, 3 ports", 1650, 4, 1050, "8941100000035", "Charges a laptop, phone and earbuds at once. Small enough for a pocket."],
+    ["CBL-C1", "Type-C cable, 1 m braided", 350, 140, 160, "8941100000042", "Braided Type-C to Type-C, 60W."],
+    ["WCH-S2", "Smart watch S2", 3200, 0, 2350, "8941100000059", "Heart rate, sleep and 14-day battery."],
   ] as const) {
-    const p = await prisma.product.create({ data: { workspaceId: W, sku, name, pricePaisa: price * 100, stock } });
+    const p = await prisma.product.create({ data: { workspaceId: W, sku, name, pricePaisa: price * 100, stock, costPaisa: cost * 100, barcode, description } });
+    costs[name] = cost;
     products[name] = p.id;
   }
   const earbuds = products["Wireless earbuds Pro"];
@@ -224,7 +226,8 @@ async function main() {
         workspaceId: W, number: o.n, contactId, conversationId: o.conv ? convIds[o.conv] : null, channelType: o.ch, status: o.status, paymentMode: o.pay, customerName: o.who, phone: o.phone, address: o.address,
         subtotalPaisa: subtotal, deliveryChargePaisa: o.delivery * 100, totalPaisa: subtotal + o.delivery * 100, courierProvider: o.tracking ? "steadfast" : null,
         consignmentId: o.tracking ? `DEMO-${o.n}` : null, trackingCode: o.tracking ?? null, createdByType: o.by, createdById: o.by === "HUMAN" ? rahat.id : null, createdAt: o.at,
-        items: { create: o.items.map(([name, q]) => ({ name, quantity: q, unitPricePaisa: prices[name] * 100, productId: products[name] })) },
+        courierFeePaisa: o.tracking ? (o.delivery === 60 ? 6000 : 11000) : 0,
+        items: { create: o.items.map(([name, q]) => ({ name, quantity: q, unitPricePaisa: prices[name] * 100, unitCostPaisa: (costs[name] ?? 0) * 100, productId: products[name] })) },
         events: { create: steps.map((s, i) => ({ status: s, actorType: i === 0 ? o.by : "SYSTEM", note: s === "RETURNED" ? "Returned: customer refused the parcel" : null, createdAt: new Date(o.at.getTime() + i * 3600_000) })) },
       },
     });
@@ -234,6 +237,43 @@ async function main() {
         data: { workspaceId: W, conversationId: convIds[o.conv], direction: "OUT", senderType: "SYSTEM", type: "ORDER_CARD", text: `Order #${o.n} placed`, orderId: created.id, deliveryStatus: "SENT", createdAt: new Date(o.at.getTime() + 10_000) },
       });
     }
+  }
+
+  // ---- three months of past online orders, so reports and profit and loss have something to show ----
+  {
+    const first = ["Rahim", "Karim", "Sumaiya", "Tania", "Arif", "Nabila", "Fahim", "Rupa", "Sakib", "Mim", "Jamal", "Lima", "Hasan", "Priya", "Rony", "Sadia"];
+    const last = ["Ahmed", "Hossain", "Akter", "Islam", "Chowdhury", "Khan", "Sarkar", "Begum", "Uddin", "Das"];
+    const places = ["Mirpur, Dhaka", "Uttara, Dhaka", "Dhanmondi, Dhaka", "Agrabad, Chattogram", "Zindabazar, Sylhet", "Shaheb Bazar, Rajshahi", "Sonadanga, Khulna", "Cumilla Sadar", "Gazipur", "Narayanganj"];
+    const catalog = Object.entries(prices);
+    const past: { id: string; name: string; phone: string; address: string }[] = [];
+    for (let i = 0; i < 80; i++) past.push({ id: crypto.randomUUID(), name: `${first[i % first.length]} ${last[(i * 7) % last.length]}`, phone: `0171${String(1000000 + i * 7919).slice(-7)}`, address: places[i % places.length] });
+    await prisma.contact.createMany({ data: past.map((c, i) => ({ id: c.id, workspaceId: W, name: c.name, phone: c.phone, address: c.address, source: ["Facebook page", "Instagram", "WhatsApp", "Website"][i % 4], firstContactAt: new Date(now - 100 * 86400_000) })) });
+    const chs: ChannelType[] = ["MESSENGER", "MESSENGER", "INSTAGRAM", "WHATSAPP", "WEB"];
+    const orderRows: any[] = [], itemRows: any[] = [], eventRows: any[] = [];
+    let num = 100, seedN = 17;
+    const rnd = () => ((seedN = (seedN * 16807) % 2147483647) / 2147483647);
+    for (let d = 95; d >= 5; d--) {
+      const count = 4 + Math.floor(rnd() * 5);
+      for (let k = 0; k < count; k++) {
+        const c = past[Math.floor(rnd() * past.length)];
+        const lines = Array.from({ length: 1 + (rnd() < 0.3 ? 1 : 0) }, () => catalog[Math.floor(rnd() * 4)]);
+        const id = crypto.randomUUID();
+        const at = new Date(now - d * 86400_000 + Math.floor(rnd() * 12 * 3600_000));
+        const inside = c.address.includes("Dhaka");
+        const items = lines.map(([name, price]) => ({ id: crypto.randomUUID(), orderId: id, productId: products[name], name, quantity: name.startsWith("Type-C") ? 1 + Math.floor(rnd() * 3) : 1, unitPricePaisa: price * 100, unitCostPaisa: (costs[name] ?? 0) * 100 }));
+        const subtotal = items.reduce((n, i) => n + i.quantity * i.unitPricePaisa, 0);
+        const delivery = inside ? 6000 : 12000;
+        const status: OrderStatus = rnd() < 0.08 ? "RETURNED" : "DELIVERED";
+        orderRows.push({ id, workspaceId: W, number: num++, contactId: c.id, channelType: chs[Math.floor(rnd() * chs.length)], status, paymentMode: "COD", paymentStatus: status === "DELIVERED" ? "PAID" : "UNPAID", paidPaisa: status === "DELIVERED" ? subtotal + delivery : 0, customerName: c.name, phone: c.phone, address: c.address, subtotalPaisa: subtotal, deliveryChargePaisa: delivery, totalPaisa: subtotal + delivery, courierProvider: "steadfast", consignmentId: `HIST-${id.slice(0, 8)}`, trackingCode: `SF-H-${num}`, courierFeePaisa: inside ? 6000 : 11000, createdByType: rnd() < 0.7 ? "AI" : "HUMAN", createdAt: at });
+        itemRows.push(...items);
+        eventRows.push({ orderId: id, status: "CONFIRMED", actorType: "AI", note: "Order placed", createdAt: at }, { orderId: id, status, actorType: "SYSTEM", note: status === "RETURNED" ? "Steadfast: returned" : "Steadfast: delivered", createdAt: new Date(at.getTime() + 2 * 86400_000) });
+      }
+    }
+    await prisma.order.createMany({ data: orderRows });
+    await prisma.orderItem.createMany({ data: itemRows });
+    await prisma.orderEvent.createMany({ data: eventRows });
+    // createMany skips the per-order bookkeeping: give these customers their lifetime spend.
+    await prisma.$executeRaw`UPDATE "Contact" c SET "lifetimePaisa" = t.total FROM (SELECT "contactId", SUM("totalPaisa")::int AS total FROM "Order" WHERE "workspaceId" = ${W} AND status <> 'RETURNED' AND "deletedAt" IS NULL GROUP BY "contactId") t WHERE c.id = t."contactId"`;
   }
 
   // ---- posts and comments ----
@@ -325,7 +365,84 @@ Power bank 20000mAh: 1-year warranty. GaN charger 65W: 1-year warranty. Smart wa
     ],
   });
 
+  // ---- POS, payments, ads, calls, website: demo data for the newer modules ----
+  const { upsertIntegration } = await import("../src/services/integrations.ts");
+  const { syncAds } = await import("../src/routes/ads.ts");
+  const { ringUp, openShift } = await import("../src/services/pos.ts");
+  const { templateOf } = await import("../src/sites/templates.ts");
+
+  // Payment gateways: local ones for Bangladeshi customers, PayPal (charged in USD) for everyone else.
+  await upsertIntegration(W, "PAYMENT", "sslcommerz", { credentials: { storeId: "demo-store", storePassword: "demo-pass", mode: "sandbox" }, config: { countries: ["BD"] }, isDefault: true });
+  await upsertIntegration(W, "PAYMENT", "bkash", { credentials: { appKey: "demo", appSecret: "demo", username: "demo", password: "demo", mode: "sandbox" }, config: { countries: ["BD"] }, priority: 1 });
+  await upsertIntegration(W, "PAYMENT", "paypal", { credentials: { clientId: "demo", clientSecret: "demo", mode: "sandbox" }, config: { countries: ["*"], chargeCurrency: "USD", rate: 0.0082 }, priority: 2 });
+
+  // Ad accounts (sample numbers while ADS_MODE=mock) and five months of history.
+  await upsertIntegration(W, "ADS", "meta", { credentials: { adAccountId: "1234567890", accessToken: "demo" } });
+  await upsertIntegration(W, "ADS", "tiktok", { credentials: { advertiserId: "7000000000", accessToken: "demo" } });
+  await upsertIntegration(W, "ADS", "google", { credentials: { customerId: "1234567890", developerToken: "demo", clientId: "demo", clientSecret: "demo", refreshToken: "demo" } });
+  const day = (k: number) => new Date(now - k * 86400_000).toISOString().slice(0, 10);
+  await syncAds(W, day(150), day(0));
+
+  // A demo phone line and a few past calls.
+  await upsertIntegration(W, "TELEPHONY", "demo", { credentials: { number: "09610-000900" } });
+  const line = await prisma.integration.findFirstOrThrow({ where: { workspaceId: W, kind: "TELEPHONY" } });
+  const callers = await prisma.contact.findMany({ where: { workspaceId: W, phone: { not: null } }, take: 4 });
+  const callRows: [number, "IN" | "OUT", "COMPLETED" | "MISSED", number, string | null, string | null][] = [
+    [0.1, "IN", "COMPLETED", 184, "Asked if the GaN charger works with a MacBook. Yes; sent the link on WhatsApp.", "Order placed"],
+    [0.3, "IN", "MISSED", 0, null, null],
+    [1.2, "OUT", "COMPLETED", 96, "Confirmed address before booking the courier.", "Confirmed"],
+    [2.5, "IN", "COMPLETED", 241, "Earbuds not pairing; walked through a reset, fixed.", "Support"],
+    [3.1, "OUT", "MISSED", 0, null, "Call back"],
+  ];
+  for (const [i, [daysAgo, dir, status, dur, note, outcome]] of callRows.entries()) {
+    const c = callers[i % Math.max(1, callers.length)];
+    const at = new Date(now - daysAgo * 86400_000);
+    await prisma.call.create({
+      data: { workspaceId: W, integrationId: line.id, provider: "demo", direction: dir, status, fromNumber: dir === "IN" ? (c?.phone ?? "01712-000000") : "09610-000900", toNumber: dir === "IN" ? "09610-000900" : (c?.phone ?? "01712-000000"), contactId: c?.id, agentId: status === "COMPLETED" || dir === "OUT" ? (i % 2 ? rahat.id : ayesha.id) : null, startedAt: at, answeredAt: status === "COMPLETED" ? new Date(at.getTime() + 8000) : null, endedAt: new Date(at.getTime() + 8000 + dur * 1000), durationSec: dur, note, outcome },
+    });
+  }
+
+  // Counter sales over the last three weeks, and one open register today.
+  const pid = (sku: string) => prisma.product.findFirstOrThrow({ where: { workspaceId: W, sku } }).then((p) => p.id);
+  const [pb, cbl, gan] = [await pid("PB-20K"), await pid("CBL-C1"), await pid("GAN-65")];
+  const sales: [number, { productId: string; quantity: number }[], "cash" | "card" | "bkash", number][] = [
+    [19, [{ productId: pb, quantity: 1 }], "cash", 2500], [16, [{ productId: cbl, quantity: 3 }], "bkash", 1050], [13, [{ productId: gan, quantity: 1 }, { productId: cbl, quantity: 1 }], "card", 2000],
+    [9, [{ productId: pb, quantity: 2 }], "cash", 5000], [6, [{ productId: cbl, quantity: 2 }], "cash", 1000], [3, [{ productId: pb, quantity: 1 }, { productId: cbl, quantity: 1 }], "bkash", 2800],
+  ];
+  for (const [daysAgo, items, method, amount] of sales) {
+    const res = await ringUp({ workspaceId: W, userId: rahat.id, items, payments: [{ method, amountPaisa: amount * 100 }] });
+    const at = new Date(now - daysAgo * 86400_000);
+    await prisma.order.update({ where: { id: res.orderId }, data: { createdAt: at } });
+    await prisma.payment.updateMany({ where: { orderId: res.orderId }, data: { createdAt: at, paidAt: at } });
+  }
+  await openShift(W, rahat.id, 200000);
+  await ringUp({ workspaceId: W, userId: rahat.id, items: [{ productId: cbl, quantity: 2 }], payments: [{ method: "cash", amountPaisa: 100000 }], customer: { name: "Arif Chowdhury", phone: "01711-555666" } });
+
+  // Running costs for profit and loss: this month and last month.
+  const firstOfMonth = new Date(new Date(now).getFullYear(), new Date(now).getMonth(), 2);
+  const lastMonth = new Date(new Date(now).getFullYear(), new Date(now).getMonth() - 1, 2);
+  for (const at of [lastMonth, firstOfMonth]) {
+    await prisma.expense.createMany({
+      data: [
+        { workspaceId: W, category: "Rent", amountPaisa: 2500000, note: "Shop rent, Motalib Plaza", spentAt: at, createdById: ayesha.id },
+        { workspaceId: W, category: "Salary", amountPaisa: 4500000, note: "Two staff", spentAt: new Date(at.getTime() + 86400_000), createdById: ayesha.id },
+        { workspaceId: W, category: "Packaging", amountPaisa: 350000, note: "Boxes and bubble wrap", spentAt: new Date(at.getTime() + 3 * 86400_000), createdById: ayesha.id },
+        { workspaceId: W, category: "Utilities", amountPaisa: 420000, note: "Electricity and internet", spentAt: new Date(at.getTime() + 4 * 86400_000), createdById: ayesha.id },
+      ],
+    });
+  }
+
+  // A published website from the gadget template.
+  const t = templateOf("gadget");
+  await prisma.site.create({
+    data: {
+      workspaceId: W, name: ws.name, slug: "example-gadget", theme: t.theme as any, publishedAt: new Date(),
+      pages: { create: t.pages(ws.name).map((pg, i) => ({ path: pg.path, title: pg.title, blocks: pg.blocks as any, publishedBlocks: pg.blocks as any, sort: i })) },
+    },
+  });
+
   console.log(`Seeded "${ws.name}" (workspace id ${W}). Sign in as ayesha@example.com / password123`);
+  console.log(`Website: /s/example-gadget`);
 }
 
 main()

@@ -15,11 +15,26 @@ const ProductBody = z.object({
   name: z.string().min(1),
   description: z.string().optional(),
   priceTaka: z.number().min(0),
+  costTaka: z.number().min(0).optional().describe("What you paid per unit, for profit and loss"),
+  barcode: z.string().max(64).nullish(),
   stock: z.number().int().min(0).default(0),
   images: z.array(z.string().url()).default([]),
   active: z.boolean().default(true),
-  variants: z.array(z.object({ name: z.string().min(1), sku: z.string().optional(), priceTaka: z.number().min(0).optional(), stock: z.number().int().min(0).default(0) })).optional(),
+  variants: z.array(z.object({ name: z.string().min(1), sku: z.string().optional(), barcode: z.string().max(64).optional(), priceTaka: z.number().min(0).optional(), costTaka: z.number().min(0).optional(), stock: z.number().int().min(0).default(0) })).optional(),
 });
+
+/** Edit: every field optional and no defaults (Zod 4 applies .default() even inside .partial(), which would reset stock). */
+const ProductPatch = z.object({
+  sku: z.string().min(1).max(64),
+  name: z.string().min(1),
+  description: z.string().nullish(),
+  priceTaka: z.number().min(0),
+  costTaka: z.number().min(0),
+  barcode: z.string().max(64).nullish(),
+  stock: z.number().int().min(0),
+  images: z.array(z.string().url()),
+  active: z.boolean(),
+}).partial();
 
 const product = (p: any) => ({ ...p, lowStock: p.stock > 0 && p.stock <= 5 });
 
@@ -50,19 +65,21 @@ export default async function catalogRoutes(app: FastifyInstance) {
         name: b.name,
         description: b.description,
         pricePaisa: Math.round(b.priceTaka * 100),
+        costPaisa: Math.round((b.costTaka ?? 0) * 100),
+        barcode: b.barcode || null,
         stock: b.stock,
         images: b.images,
         active: b.active,
-        variants: b.variants ? { create: b.variants.map((v) => ({ name: v.name, sku: v.sku, stock: v.stock, pricePaisa: v.priceTaka === undefined ? null : Math.round(v.priceTaka * 100) })) } : undefined,
+        variants: b.variants ? { create: b.variants.map((v) => ({ name: v.name, sku: v.sku, barcode: v.barcode, stock: v.stock, pricePaisa: v.priceTaka === undefined ? null : Math.round(v.priceTaka * 100), costPaisa: v.costTaka === undefined ? null : Math.round(v.costTaka * 100) })) } : undefined,
       },
       include: { variants: true },
     });
     return reply.code(201).send(product(p));
   });
 
-  r.patch("/products/:id", { onRequest: [app.member("ADMIN")], schema: { tags: ["catalog"], params: IdParam, body: ProductBody.partial().omit({ variants: true }) } }, async (req) => {
-    const { priceTaka, ...rest } = req.body;
-    const res = await prisma.product.updateMany({ where: { id: req.params.id, workspaceId: req.ctx.workspaceId }, data: { ...rest, ...(priceTaka === undefined ? {} : { pricePaisa: Math.round(priceTaka * 100) }) } });
+  r.patch("/products/:id", { onRequest: [app.member("ADMIN")], schema: { tags: ["catalog"], params: IdParam, body: ProductPatch } }, async (req) => {
+    const { priceTaka, costTaka, ...rest } = req.body;
+    const res = await prisma.product.updateMany({ where: { id: req.params.id, workspaceId: req.ctx.workspaceId }, data: { ...rest, ...(priceTaka === undefined ? {} : { pricePaisa: Math.round(priceTaka * 100) }), ...(costTaka === undefined ? {} : { costPaisa: Math.round(costTaka * 100) }) } });
     if (!res.count) throw notFound("Product");
     return product(await prisma.product.findUniqueOrThrow({ where: { id: req.params.id }, include: { variants: true } }));
   });

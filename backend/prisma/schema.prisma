@@ -106,6 +106,51 @@ enum PaymentMode {
   BKASH
   NAGAD
   CARD
+  CASH
+  ONLINE
+  MIXED
+}
+
+enum OrderSource {
+  ONLINE
+  POS
+  STOREFRONT
+}
+
+enum PaymentStatus {
+  UNPAID
+  PARTIAL
+  PAID
+  REFUNDED
+}
+
+enum PaymentState {
+  PENDING
+  PAID
+  FAILED
+  CANCELLED
+  REFUNDED
+}
+
+enum IntegrationKind {
+  PAYMENT
+  ADS
+  TELEPHONY
+}
+
+enum CallDirection {
+  IN
+  OUT
+}
+
+enum CallStatus {
+  RINGING
+  IN_PROGRESS
+  COMPLETED
+  MISSED
+  BUSY
+  NO_ANSWER
+  FAILED
 }
 
 enum ActorType {
@@ -214,6 +259,13 @@ model Workspace {
   notifications Notification[]
   webhookEvents WebhookEvent[]
   auditLogs     AuditLog[]
+  integrations  Integration[]
+  payments      Payment[]
+  shifts        RegisterShift[]
+  expenses      Expense[]
+  adInsights    AdInsight[]
+  calls         Call[]
+  sites         Site[]
 }
 
 model Membership {
@@ -313,6 +365,7 @@ model Contact {
   leads         Lead[]
   comments      Comment[]
   notes         Note[]
+  calls         Call[]
 
   @@index([workspaceId, phone])
   @@index([workspaceId, createdAt])
@@ -484,6 +537,9 @@ model Product {
   name        String
   description String?
   pricePaisa  Int
+  /// What the shop paid per unit. Used for profit and loss.
+  costPaisa   Int      @default(0)
+  barcode     String?
   stock       Int      @default(0)
   images      String[] @default([])
   active      Boolean  @default(true)
@@ -495,6 +551,7 @@ model Product {
   items     OrderItem[]
 
   @@unique([workspaceId, sku])
+  @@index([workspaceId, barcode])
 }
 
 model ProductVariant {
@@ -502,7 +559,9 @@ model ProductVariant {
   productId  String
   name       String // e.g. White, Black
   sku        String?
+  barcode    String?
   pricePaisa Int?
+  costPaisa  Int?
   stock      Int     @default(0)
 
   product Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
@@ -526,14 +585,24 @@ model DeliveryZone {
 }
 
 model Order {
-  id                  String           @id @default(uuid())
+  id                  String        @id @default(uuid())
   workspaceId         String
   number              Int
   contactId           String
   conversationId      String?
   channelType         ChannelType?
-  status              OrderStatus      @default(CONFIRMED)
-  paymentMode         PaymentMode      @default(COD)
+  status              OrderStatus   @default(CONFIRMED)
+  source              OrderSource   @default(ONLINE)
+  paymentMode         PaymentMode   @default(COD)
+  paymentStatus       PaymentStatus @default(UNPAID)
+  paidPaisa           Int           @default(0)
+  discountPaisa       Int           @default(0)
+  taxPaisa            Int           @default(0)
+  /// What the courier charged the shop, when known. Counted as a cost in profit and loss.
+  courierFeePaisa     Int           @default(0)
+  /// ISO country of the customer, used to offer the right payment gateways.
+  customerCountry     String?
+  shiftId             String?
   customerName        String
   phone               String?
   address             String
@@ -543,21 +612,24 @@ model Order {
   courierProvider     String? // courier provider key, e.g. "steadfast"
   consignmentId       String?
   trackingCode        String?
-  createdByType       ActorType        @default(HUMAN)
+  createdByType       ActorType     @default(HUMAN)
   createdById         String?
   note                String?
   deletedAt           DateTime?
-  createdAt           DateTime         @default(now())
-  updatedAt           DateTime         @updatedAt
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
 
-  workspace    Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  contact      Contact       @relation(fields: [contactId], references: [id], onDelete: Cascade)
-  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  workspace    Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  contact      Contact        @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  conversation Conversation?  @relation(fields: [conversationId], references: [id], onDelete: SetNull)
   items        OrderItem[]
   events       OrderEvent[]
   messages     Message[]
+  payments     Payment[]
+  shift        RegisterShift? @relation(fields: [shiftId], references: [id], onDelete: SetNull)
 
   @@unique([workspaceId, number])
+  @@index([workspaceId, source, createdAt])
   @@index([workspaceId, status])
   @@index([workspaceId, createdAt])
 }
@@ -570,6 +642,8 @@ model OrderItem {
   name           String // snapshot at order time
   quantity       Int
   unitPricePaisa Int
+  /// Cost per unit at the time of sale, so later cost changes don't rewrite old profit.
+  unitCostPaisa  Int     @default(0)
 
   order   Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
   product Product?        @relation(fields: [productId], references: [id], onDelete: SetNull)
@@ -593,13 +667,13 @@ model OrderEvent {
 }
 
 model CourierAccount {
-  id             String          @id @default(uuid())
+  id             String   @id @default(uuid())
   workspaceId    String
   provider       String // provider key from src/couriers/registry.ts, e.g. "steadfast"
   credentialsEnc String // encrypted JSON, fields defined by the provider
   active         Boolean  @default(true)
   isDefault      Boolean  @default(false) // used for AI auto-booking and when no provider is named
-  createdAt      DateTime        @default(now())
+  createdAt      DateTime @default(now())
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
@@ -742,4 +816,192 @@ model AuditLog {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId, createdAt])
+}
+
+// ---------- integrations: payment gateways, ad accounts, telephony ----------
+
+/// One connected account of a pluggable provider (src/payments, src/ads, src/telephony).
+model Integration {
+  id             String          @id @default(uuid())
+  workspaceId    String
+  kind           IntegrationKind
+  provider       String // provider key, e.g. "sslcommerz", "meta", "twilio"
+  label          String?
+  credentialsEnc String // encrypted JSON, fields defined by the provider
+  /// Non-secret settings. Payments: { countries: ["BD"] } = offer this gateway to customers in these countries ("*" = everyone).
+  /// Telephony: { numbers: ["+8809..."] }.
+  config         Json            @default("{}")
+  active         Boolean         @default(true)
+  isDefault      Boolean         @default(false)
+  priority       Int             @default(0)
+  lastSyncAt     DateTime?
+  lastError      String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  payments  Payment[]
+  calls     Call[]
+
+  @@unique([workspaceId, kind, provider])
+}
+
+/// Money received for an order: a gateway checkout, or cash / card / mobile money at the POS counter.
+model Payment {
+  id              String       @id @default(uuid())
+  workspaceId     String
+  orderId         String?
+  integrationId   String?
+  /// Gateway key ("sslcommerz", "paypal"...) or a counter method ("cash", "card", "bkash", "nagad").
+  method          String
+  status          PaymentState @default(PENDING)
+  amountPaisa     Int
+  currency        String
+  customerCountry String?
+  externalId      String? // the gateway's session / order id
+  transactionId   String?
+  raw             Json?
+  createdById     String?
+  createdAt       DateTime     @default(now())
+  paidAt          DateTime?
+
+  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  order       Order?       @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  integration Integration? @relation(fields: [integrationId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, createdAt])
+  @@index([orderId])
+}
+
+// ---------- POS and accounts ----------
+
+/// A cash register session at the counter: opened with a float, closed with a cash count.
+model RegisterShift {
+  id                String    @id @default(uuid())
+  workspaceId       String
+  register          String    @default("Main counter")
+  openedById        String
+  openedAt          DateTime  @default(now())
+  openingCashPaisa  Int       @default(0)
+  closedById        String?
+  closedAt          DateTime?
+  countedCashPaisa  Int?
+  expectedCashPaisa Int?
+  note              String?
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  orders    Order[]
+
+  @@index([workspaceId, openedAt])
+}
+
+/// Running costs for profit and loss: rent, salary, packaging, ads paid outside the ad accounts...
+model Expense {
+  id          String   @id @default(uuid())
+  workspaceId String
+  category    String
+  amountPaisa Int
+  note        String?
+  spentAt     DateTime @default(now())
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, spentAt])
+}
+
+// ---------- ads manager ----------
+
+/// One day of one campaign on one ad platform, synced from the platform's reporting API.
+model AdInsight {
+  id                   String   @id @default(uuid())
+  workspaceId          String
+  provider             String // "meta", "tiktok", "google"
+  accountId            String
+  campaignId           String
+  campaignName         String
+  date                 DateTime @db.Date
+  /// In the ad account's currency (minor unit).
+  spendMinor           Int      @default(0)
+  currency             String
+  impressions          Int      @default(0)
+  clicks               Int      @default(0)
+  conversions          Int      @default(0)
+  conversionValueMinor Int      @default(0)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, provider, campaignId, date])
+  @@index([workspaceId, date])
+}
+
+// ---------- call center ----------
+
+model Call {
+  id            String        @id @default(uuid())
+  workspaceId   String
+  integrationId String?
+  provider      String
+  externalId    String? // the provider's call id (Twilio CallSid...)
+  direction     CallDirection
+  status        CallStatus    @default(RINGING)
+  fromNumber    String
+  toNumber      String
+  contactId     String?
+  agentId       String?
+  startedAt     DateTime      @default(now())
+  answeredAt    DateTime?
+  endedAt       DateTime?
+  durationSec   Int           @default(0)
+  recordingUrl  String?
+  note          String?
+  outcome       String? // "Order placed", "Follow up", "Not interested"...
+
+  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  integration Integration? @relation(fields: [integrationId], references: [id], onDelete: SetNull)
+  contact     Contact?     @relation(fields: [contactId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, startedAt])
+  @@index([externalId])
+}
+
+// ---------- website builder ----------
+
+model Site {
+  id           String    @id @default(uuid())
+  workspaceId  String
+  /// Public address: <PUBLIC_URL>/s/<slug>
+  slug         String    @unique
+  customDomain String?   @unique
+  name         String
+  /// { primary, background, text, font, radius, logoUrl }
+  theme        Json      @default("{}")
+  publishedAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  workspace Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  pages     SitePage[]
+
+  @@index([workspaceId])
+}
+
+model SitePage {
+  id              String   @id @default(uuid())
+  siteId          String
+  /// "/" for home, "/about", ... Product pages are automatic at /p/<sku>.
+  path            String
+  title           String
+  /// Draft blocks being edited: [{ id, type, props }]
+  blocks          Json     @default("[]")
+  /// What visitors see, copied from blocks on publish.
+  publishedBlocks Json?
+  sort            Int      @default(0)
+  showInNav       Boolean  @default(true)
+  updatedAt       DateTime @updatedAt
+
+  site Site @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@unique([siteId, path])
 }

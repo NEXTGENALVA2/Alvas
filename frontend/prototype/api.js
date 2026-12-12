@@ -34,6 +34,8 @@
   const get = (p) => call("GET", p);
   const post = (p, b = {}) => call("POST", p, b);
   const patch = (p, b) => call("PATCH", p, b);
+  const put = (p, b) => call("PUT", p, b);
+  const del = (p) => call("DELETE", p);
 
   // ---------- mapping API -> prototype shape ----------
   const CH = { MESSENGER: "messenger", INSTAGRAM: "instagram", WHATSAPP: "whatsapp", TELEGRAM: "telegram", WEB: "web" };
@@ -73,6 +75,7 @@
       courier: o.courierName || (o.courier ? o.courier[0].toUpperCase() + o.courier.slice(1) : "Not booked"), tracking: o.trackingCode || "",
       created: when(o.createdAt), by: o.createdBy === "AI" ? "AI" : team[o.createdById] || "Team", address: o.address,
       conversationId: o.conversationId, timeline: o.timeline,
+      paymentStatus: o.paymentStatus, due: taka(o.duePaisa ?? 0), source: o.source || "ONLINE", phone: o.phone,
     };
   }
 
@@ -222,6 +225,9 @@
     s.onload = () => {
       const sock = window.io(BASE, { auth: { token: store.token, workspaceId: store.ws } });
       ["message.created", "message.updated", "conversation.updated", "comment.created", "comment.updated", "order.updated", "lead.updated", "notification.created"].forEach((ev) => sock.on(ev, soon));
+      // Calls ring every agent's screen (modules.js draws the banner).
+      sock.on("call.incoming", (c) => window.__onCall && window.__onCall("incoming", c));
+      sock.on("call.updated", (c) => window.__onCall && window.__onCall("updated", c));
       sock.on("ai.replied", (p) => { window.__toast && window.__toast(`AI replied in ${(p.latencyMs / 1000).toFixed(1)} s.`); });
     };
     document.head.appendChild(s);
@@ -235,6 +241,12 @@
   };
   window.API = {
     refresh,
+    // Generic helpers for the newer screens (modules.js).
+    get, post, patch, put, del,
+    base: BASE,
+    openHtml: (path) => download(path),
+    /** Raw fetch Response, for endpoints that return HTML (website preview). */
+    raw: (method, path, body) => call(method, path, body, true),
     send: (convId, text) => post(`/conversations/${convId}/messages`, { text, idempotencyKey: `${convId}-${Date.now()}` }),
     setAi: (convId, on) => patch(`/conversations/${convId}`, { aiActive: on }),
     assign: (convId, userId) => patch(`/conversations/${convId}`, { assigneeId: userId || null }),
@@ -268,6 +280,8 @@
     }
     window.DATA = data;
     paintShell(data);
+    // modules.js registers the newer screens before app.js draws the first page.
+    await new Promise((res) => { const m = document.createElement("script"); m.src = "modules.js"; m.onload = m.onerror = res; document.body.appendChild(m); });
     const app = document.createElement("script");
     app.src = "app.js";
     document.body.appendChild(app);

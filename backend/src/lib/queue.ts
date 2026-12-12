@@ -6,7 +6,7 @@ import { env } from "../config/env.ts";
  * Job queues. With Redis, jobs go through BullMQ and a worker process (or the API itself) runs them.
  * Without Redis, jobs run in-process right after the request returns, so a laptop needs nothing extra.
  */
-export const QUEUES = ["inbound", "ai-reply", "outbound", "comments", "knowledge", "insights", "courier"] as const;
+export const QUEUES = ["inbound", "ai-reply", "outbound", "comments", "knowledge", "insights", "courier", "ads"] as const;
 export type QueueName = (typeof QUEUES)[number];
 
 type Handler = (data: any) => Promise<void>;
