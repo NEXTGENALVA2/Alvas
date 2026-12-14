@@ -24,6 +24,22 @@ export interface RenderCtx {
   mode: "live" | "preview";
   selectedId?: string | null;
   currentPath: string;
+  /** Latest social posts with a picture, for the "Social posts" block. */
+  posts?: { mediaUrl: string | null; caption: string | null; url: string | null }[];
+  site?: SiteSettings;
+  seo?: { title?: string | null; description?: string | null; image?: string | null; url?: string | null };
+  /** Website chat widget key, when the site shows the live chat bubble. */
+  widgetKey?: string | null;
+}
+
+export interface SiteSettings {
+  favicon?: string;
+  whatsapp?: string;
+  messenger?: string;
+  chatButton?: boolean;
+  chatWidget?: boolean;
+  metaPixelId?: string;
+  gaId?: string;
 }
 
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -150,6 +166,61 @@ function block(b: Block, ctx: RenderCtx): string {
       return `<footer class="ftr"><div class="wrap ftr__in"><div>${esc(p.text)}</div>
         ${p.showPages !== false ? `<nav>${ctx.nav.map((n) => `<a href="${safeLink(n.path, ctx)}">${esc(n.title)}</a>`).join("")}</nav>` : ""}
         <div>${p.facebook ? `<a href="${safeLink(p.facebook, ctx)}" target="_blank" rel="noopener">Facebook</a>` : ""}${p.instagram ? ` <a href="${safeLink(p.instagram, ctx)}" target="_blank" rel="noopener">Instagram</a>` : ""}</div></div></footer>`;
+    case "slider": {
+      const slides = lines(p.slides).map(([img, h, bt, bl]) => ({ img: safeImage(img), h, bt, bl })).filter((x) => x.img);
+      if (!slides.length) return `<section class="sec"><div class="wrap"><p class="muted">Add slides: picture link | headline | button | link</p></div></section>`;
+      return `<section class="slider slider--${esc(p.height || "medium")}" data-slider="${Math.max(2, Math.min(20, Number(p.seconds) || 5))}">
+        ${slides.map((s, i) => `<div class="slide ${i ? "" : "is-on"}" style="background-image:linear-gradient(rgba(0,0,0,.15),rgba(0,0,0,.5)),url('${esc(s.img)}')"><div class="wrap">${s.h ? `<h2>${esc(s.h)}</h2>` : ""}${s.bt ? `<a class="btn" href="${safeLink(s.bl, ctx) || "#"}">${esc(s.bt)}</a>` : ""}</div></div>`).join("")}
+        ${slides.length > 1 ? `<div class="dots">${slides.map((_, i) => `<button type="button" aria-label="Slide ${i + 1}" data-dot="${i}" ${i ? "" : 'class="is-on"'}></button>`).join("")}</div>` : ""}</section>`;
+    }
+    case "countdown": {
+      const ends = str(p.endsAt).trim();
+      const at = ends ? Date.parse(ends.replace(" ", "T") + (/[zZ]|[+-]\d\d:?\d\d$/.test(ends) ? "" : "+06:00")) : NaN;
+      return `<section class="sec countdown"><div class="wrap align-center">${p.heading ? `<h2>${esc(p.heading)}</h2>` : ""}
+        <div class="clock" data-countdown ${Number.isFinite(at) ? `data-ends="${at}"` : `data-hours="${Math.max(1, Math.min(720, Number(p.hours) || 24))}" data-key="${esc(b.id)}"`} data-ended="${esc(p.endedText || "")}">
+        ${["Days", "Hours", "Minutes", "Seconds"].map((l) => `<div><b>00</b><span>${l}</span></div>`).join("")}</div>
+        ${p.buttonText ? `<a class="btn" href="${safeLink(p.buttonLink, ctx) || "#order"}">${esc(p.buttonText)}</a>` : ""}</div></section>`;
+    }
+    case "order-form": {
+      const x = ctx.products.find((q) => q.sku.toLowerCase() === str(p.sku).trim().toLowerCase()) ?? ctx.products[0];
+      if (!x) return `<section class="sec"><div class="wrap"><p class="muted">Add a product in Inventory first.</p></div></section>`;
+      const variants = x.variants.filter((v) => v.stock > 0);
+      const img = safeImage(x.images[0]);
+      return `<section class="sec" id="order"><div class="wrap narrow"><form class="oform" data-order-form data-product="${esc(x.id)}" data-price="${x.pricePaisa}">
+        ${p.heading ? `<h2>${esc(p.heading)}</h2>` : ""}${p.note ? `<p class="muted">${esc(p.note)}</p>` : ""}
+        <div class="oform__item">${img ? `<img src="${esc(img)}" alt="">` : `<span class="ph">${esc(initials(x.name))}</span>`}<div><strong>${esc(x.name)}</strong><div class="price" data-unit>${money(x.pricePaisa, ctx)}</div></div>
+          <div class="qty"><button type="button" data-oq="-1" aria-label="One less">−</button><output name="qty">1</output><button type="button" data-oq="1" aria-label="One more">+</button></div></div>
+        ${variants.length ? `<div class="field"><label>Choose</label><select name="variant">${variants.map((v) => `<option value="${esc(v.id)}" data-price="${v.pricePaisa ?? x.pricePaisa}">${esc(v.name)}${v.pricePaisa ? `, ${money(v.pricePaisa, ctx)}` : ""}</option>`).join("")}</select></div>` : ""}
+        <div class="two"><div class="field"><label>Your name</label><input name="name" required maxlength="80" autocomplete="name"></div><div class="field"><label>Phone</label><input name="phone" required inputmode="tel" maxlength="20" autocomplete="tel"></div></div>
+        <div class="field"><label>Full address</label><textarea name="address" required rows="2" maxlength="300" autocomplete="street-address"></textarea></div>
+        ${p.online ? `<div class="pay"><label><input type="radio" name="payment" value="COD" checked> Cash on delivery</label><label><input type="radio" name="payment" value="ONLINE"> Pay online</label></div>` : `<input type="hidden" name="payment" value="COD">`}
+        <p class="oform__total"><span>Total (delivery added on confirmation)</span><strong data-total>${money(x.pricePaisa, ctx)}</strong></p>
+        <button class="btn btn--block" type="submit">${esc(p.buttonText || "Confirm order")}</button></form></div></section>`;
+    }
+    case "lead-form":
+      return `<section class="sec"><div class="wrap narrow"><form class="oform" data-lead-form data-thanks="${esc(p.thanks || "Thanks!")}">${p.heading ? `<h2>${esc(p.heading)}</h2>` : ""}${p.text ? `<p class="muted">${esc(p.text)}</p>` : ""}
+        <div class="two"><div class="field"><label>Your name</label><input name="name" required maxlength="80" autocomplete="name"></div><div class="field"><label>Phone</label><input name="phone" required inputmode="tel" maxlength="20" autocomplete="tel"></div></div>
+        ${p.askMessage ? `<div class="field"><label>Message (optional)</label><textarea name="message" rows="3" maxlength="500"></textarea></div>` : ""}
+        <button class="btn btn--block" type="submit">${esc(p.buttonText || "Send")}</button></form></div></section>`;
+    case "stats":
+      return `<section class="sec"><div class="wrap"><div class="stats">${lines(p.items).map(([n, l]) => `<div><b>${esc(n)}</b>${l ? `<span>${esc(l)}</span>` : ""}</div>`).join("")}</div></div></section>`;
+    case "steps":
+      return `<section class="sec"><div class="wrap">${p.heading ? `<h2 class="align-center">${esc(p.heading)}</h2>` : ""}<ol class="steps">${lines(p.items).map(([t, d], i) => `<li><span>${i + 1}</span><h3>${esc(t)}</h3>${d ? `<p>${esc(d)}</p>` : ""}</li>`).join("")}</ol></div></section>`;
+    case "pricing":
+      return `<section class="sec"><div class="wrap">${p.heading ? `<h2 class="align-center">${esc(p.heading)}</h2>` : ""}<div class="plans">${lines(p.items)
+        .map(([name, price, incl, link, best]) => `<div class="plan ${/best/i.test(best ?? "") ? "plan--best" : ""}">${/best/i.test(best ?? "") ? `<span class="badge">Most popular</span>` : ""}<h3>${esc(name)}</h3><div class="price">${esc(price)}</div><ul>${str(incl).split(",").map((x) => x.trim()).filter(Boolean).map((x) => `<li>${esc(x)}</li>`).join("")}</ul><a class="btn btn--block" href="${safeLink(link, ctx) || "#order"}">${esc(p.buttonText || "Order")}</a></div>`)
+        .join("")}</div></div></section>`;
+    case "logos":
+      return `<section class="sec sec--slim"><div class="wrap align-center">${p.heading ? `<h3 class="muted">${esc(p.heading)}</h3>` : ""}<div class="logos">${lines(p.items).map(([x]) => (safeImage(x) ? `<img src="${esc(safeImage(x))}" alt="" loading="lazy">` : `<span>${esc(x)}</span>`)).join("")}</div></div></section>`;
+    case "posts-feed": {
+      const list = (ctx.posts ?? []).filter((x) => safeImage(x.mediaUrl)).slice(0, Math.max(1, Math.min(12, Number(p.limit) || 6)));
+      return `<section class="sec"><div class="wrap">${p.heading ? `<h2>${esc(p.heading)}</h2>` : ""}${list.length ? `<div class="feed">${list.map((x) => `<a href="${x.url ? esc(safeLink(x.url, ctx)) : "#"}" target="_blank" rel="noopener"><img src="${esc(safeImage(x.mediaUrl))}" alt="${esc(str(x.caption).slice(0, 80))}" loading="lazy"></a>`).join("")}</div>` : `<p class="muted">Posts with pictures from your Posts planner show up here.</p>`}
+        ${p.pageLink ? `<p class="align-center"><a class="btn btn--ghost" href="${safeLink(p.pageLink, ctx)}" target="_blank" rel="noopener">Follow us</a></p>` : ""}</div></section>`;
+    }
+    case "map": {
+      const q = str(p.address).trim();
+      return `<section class="sec"><div class="wrap">${p.heading ? `<h2>${esc(p.heading)}</h2>` : ""}${q ? `<iframe class="map map--${esc(p.height || "medium")}" src="https://www.google.com/maps?q=${encodeURIComponent(q)}&output=embed" title="Map" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>` : `<p class="muted">Type the address to show.</p>`}</div></section>`;
+    }
     default:
       return "";
   }
@@ -202,6 +273,24 @@ img{max-width:100%;display:block}a{color:inherit}h1,h2,h3{line-height:1.2;margin
 .line{display:grid;grid-template-columns:1fr auto;gap:4px 10px;padding:10px 0;border-bottom:1px solid #f0f0f0}.qty{display:flex;gap:6px;align-items:center}.qty button{width:28px;height:28px;border-radius:6px;border:1px solid #ddd;background:#fff;cursor:pointer}
 .field{display:grid;gap:4px;margin:10px 0}.field input,.field textarea{font:inherit;padding:10px;border:1px solid #ddd;border-radius:8px}.pay{display:flex;gap:14px;margin:8px 0}
 .x{border:0;background:none;font-size:1.6rem;cursor:pointer;line-height:1}.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#222;color:#fff;padding:10px 18px;border-radius:999px;z-index:60}
+.bg-light{background:color-mix(in srgb,var(--tx) 4%,var(--bg))}.bg-tint{background:color-mix(in srgb,var(--p) 9%,var(--bg))}.bg-dark{background:var(--tx);color:var(--bg)}.bg-brand{background:var(--p);color:#fff}
+.bg-brand .btn{background:#fff;color:var(--p)}.bg-dark .card,.bg-brand .card,.bg-dark .quote,.bg-brand .quote,.bg-dark .plan,.bg-brand .plan,.bg-dark .oform,.bg-brand .oform{color:#222}.bg-brand .feat h3{color:#fff}
+.sp-compact .sec,.sp-compact .hero{padding:18px 0}.sp-roomy .sec{padding:110px 0}.sec--slim{padding:28px 0}
+.slider{position:relative;overflow:hidden;color:#fff}.slider--short{height:300px}.slider--medium{height:440px}.slider--tall{height:600px}
+.slide{position:absolute;inset:0;background-size:cover;background-position:center;display:flex;align-items:flex-end;padding-bottom:56px;opacity:0;transition:opacity .8s}.slide.is-on{opacity:1;z-index:1}
+.dots{position:absolute;bottom:18px;left:0;right:0;display:flex;gap:8px;justify-content:center;z-index:2}.dots button{width:10px;height:10px;border-radius:50%;border:0;background:rgba(255,255,255,.5);cursor:pointer;padding:0}.dots .is-on{background:#fff;width:26px;border-radius:6px}
+.clock{display:flex;gap:12px;justify-content:center;margin:18px 0 26px}.clock div{background:var(--tx);color:var(--bg);border-radius:var(--r);min-width:84px;padding:14px 8px;display:grid}.clock b{font-size:2.2rem;line-height:1;font-variant-numeric:tabular-nums}.clock span{font-size:.75rem;opacity:.75;margin-top:6px;text-transform:uppercase;letter-spacing:.06em}
+.oform{background:#fff;color:#222;border-radius:var(--r);padding:clamp(18px,4vw,32px);box-shadow:0 10px 40px -20px rgba(0,0,0,.35)}.oform h2{margin-top:0}.oform select{font:inherit;padding:10px;border:1px solid #ddd;border-radius:8px}
+.oform__item{display:grid;grid-template-columns:64px 1fr auto;gap:14px;align-items:center;padding:12px;border:1px solid #eee;border-radius:var(--r);margin:14px 0}.oform__item img,.oform__item .ph{width:64px;height:64px;object-fit:cover;border-radius:8px;display:grid;place-items:center;font-size:1.2rem}.oform__item .price{font-size:1.1rem}
+.oform__total{display:flex;justify-content:space-between;align-items:baseline;border-top:1px dashed #ddd;padding-top:12px}.oform__total strong{font-size:1.4rem;color:var(--p)}.oform .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}.btn--block{display:block;width:100%;text-align:center;font-size:1.05rem;padding:14px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:20px;text-align:center}.stats b{display:block;font-size:clamp(2rem,5vw,2.8rem);color:var(--p);line-height:1.1}.stats span{opacity:.75}
+.steps{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:22px;counter-reset:s}.steps li{text-align:center}.steps li>span{display:inline-grid;place-items:center;width:46px;height:46px;border-radius:50%;background:var(--p);color:#fff;font-weight:700;font-size:1.2rem;margin-bottom:10px}.steps p{opacity:.8;margin:0}
+.plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:20px;align-items:stretch}.plan{position:relative;background:#fff;color:#222;border-radius:var(--r);padding:26px;display:flex;flex-direction:column;gap:8px;box-shadow:0 1px 0 rgba(0,0,0,.06),0 10px 30px -18px rgba(0,0,0,.3)}.plan ul{padding-left:18px;margin:6px 0 16px;flex:1}.plan--best{outline:3px solid var(--p)}.plan .badge{position:absolute;top:-12px;left:22px}
+.logos{display:flex;flex-wrap:wrap;gap:28px;justify-content:center;align-items:center;margin-top:10px}.logos img{max-height:40px;filter:grayscale(1);opacity:.75}.logos span{font-weight:700;font-size:1.15rem;opacity:.55}
+.feed{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}.feed img{aspect-ratio:1;object-fit:cover;width:100%;border-radius:calc(var(--r)/2);transition:transform .2s}.feed a:hover img{transform:scale(1.03)}
+.map{width:100%;border:0;border-radius:var(--r)}.map--short{height:240px}.map--medium{height:360px}.map--tall{height:520px}
+.fab{position:fixed;right:18px;bottom:18px;display:grid;gap:10px;z-index:40}.fab a{width:54px;height:54px;border-radius:50%;display:grid;place-items:center;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.25);font-weight:700;text-decoration:none;font-size:.8rem}.fab .wa{background:#25d366}.fab .ms{background:#0084ff}
+@media (max-width:800px){.hide-mobile{display:none}.oform .two{grid-template-columns:1fr}.clock div{min-width:64px}.clock b{font-size:1.6rem}}@media (min-width:801px){.hide-desktop{display:none}}
 @media (max-width:800px){.hero__grid,.split,.pdp{grid-template-columns:1fr}.cols-3,.cols-4{grid-template-columns:repeat(2,1fr)}.menu{display:none}}
 ${""}`;
 }
@@ -240,6 +329,28 @@ const d=await r.json();if(!r.ok)throw new Error(d.message||"Could not place the 
 if(d.payUrl){location.href=d.payUrl;return}
 $("#cartbody").innerHTML='<h3>Thank you!</h3><p>Order <strong>#'+d.number+'</strong> is placed. Total '+fmt(d.totalPaisa)+'. We will call you to confirm.</p>';}
 catch(err){toast(err.message);btn.disabled=false;btn.textContent="Place order"}});
+document.querySelectorAll("[data-slider]").forEach(sl=>{const ss=[...sl.querySelectorAll(".slide")],ds=[...sl.querySelectorAll("[data-dot]")];if(ss.length<2)return;let i=0;
+const go=n=>{ss[i].classList.remove("is-on");ds[i]&&ds[i].classList.remove("is-on");i=(n+ss.length)%ss.length;ss[i].classList.add("is-on");ds[i]&&ds[i].classList.add("is-on")};
+let t=setInterval(()=>go(i+1),(+sl.dataset.slider||5)*1000);ds.forEach(d=>d.addEventListener("click",()=>{clearInterval(t);go(+d.dataset.dot);t=setInterval(()=>go(i+1),(+sl.dataset.slider||5)*1000)}))});
+document.querySelectorAll("[data-countdown]").forEach(c=>{let end=+c.dataset.ends;if(!end){const k="cd:"+SLUG+":"+c.dataset.key;let f=+localStorage.getItem(k);if(!f){f=Date.now();localStorage.setItem(k,f)}end=f+(+c.dataset.hours)*3600000}
+const b=c.querySelectorAll("b"),pad=n=>String(n).padStart(2,"0");const tick=()=>{let s=Math.max(0,Math.floor((end-Date.now())/1000));
+if(!s&&c.dataset.ended){c.innerHTML="<p>"+esc(c.dataset.ended)+"</p>";clearInterval(iv);return}
+b[0].textContent=pad(Math.floor(s/86400));b[1].textContent=pad(Math.floor(s%86400/3600));b[2].textContent=pad(Math.floor(s%3600/60));b[3].textContent=pad(s%60)};const iv=setInterval(tick,1000);tick()});
+document.querySelectorAll("[data-order-form]").forEach(f=>{const unit=()=>{const o=f.querySelector("select[name=variant]");return o?+o.selectedOptions[0].dataset.price:+f.dataset.price},q=f.querySelector("output[name=qty]");
+const upd=()=>{f.querySelector("[data-unit]").textContent=fmt(unit());f.querySelector("[data-total]").textContent=fmt(unit()*(+q.value))};
+f.addEventListener("click",e=>{const b=e.target.closest("[data-oq]");if(!b)return;q.value=Math.max(1,Math.min(20,+q.value+(+b.dataset.oq)));upd()});
+const v=f.querySelector("select[name=variant]");v&&v.addEventListener("change",upd);upd()});
+document.addEventListener("submit",async e=>{const f=e.target;if(!f.matches("[data-order-form],[data-lead-form]"))return;e.preventDefault();
+if(PREVIEW){toast("Preview: forms work on the published site");return}
+const d=new FormData(f),btn=f.querySelector("button[type=submit]"),label=btn.textContent;btn.disabled=true;btn.textContent="Sending...";
+try{let r,body;if(f.matches("[data-order-form]")){body={items:[{productId:f.dataset.product,variantId:d.get("variant")||undefined,quantity:+f.querySelector("output[name=qty]").value}],name:d.get("name"),phone:d.get("phone"),address:d.get("address"),payment:d.get("payment")||"COD"};
+r=await fetch("/api/v1/storefront/"+SLUG+"/checkout",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)})}
+else{r=await fetch("/api/v1/storefront/"+SLUG+"/lead",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:d.get("name"),phone:d.get("phone"),message:d.get("message")||undefined,page:location.pathname})})}
+const out=await r.json();if(!r.ok)throw new Error(out.message||"Could not send");
+if(out.payUrl){location.href=out.payUrl;return}
+try{window.fbq&&fbq("track",f.matches("[data-order-form]")?"Purchase":"Lead",out.totalPaisa?{value:out.totalPaisa/100,currency:CUR}:{})}catch(x){}
+f.innerHTML=f.matches("[data-order-form]")?'<h2>Thank you!</h2><p>Order <strong>#'+out.number+'</strong> is placed. Total '+fmt(out.totalPaisa)+'. We will call you to confirm.</p>':'<h2>'+esc(f.dataset.thanks||"Thanks!")+'</h2>'}
+catch(err){toast(err.message);btn.disabled=false;btn.textContent=label}});
 draw();
 if(PREVIEW){document.addEventListener("click",e=>{const a=e.target.closest("a");if(a)e.preventDefault();const s=e.target.closest("[data-block-id]");if(s)parent.postMessage({type:"dk-select-block",id:s.dataset.blockId},"*")},true)}
 })();</script>`;
@@ -248,12 +359,46 @@ if(PREVIEW){document.addEventListener("click",e=>{const a=e.target.closest("a");
 function shell(title: string, body: string, ctx: RenderCtx) {
   const font = FONTS[ctx.theme.font] ?? FONTS.system;
   const previewCss = ctx.mode === "preview" ? `[data-block-id]{position:relative;cursor:pointer}[data-block-id]:hover{outline:2px dashed color-mix(in srgb,var(--p) 60%,transparent);outline-offset:-2px}[data-block-id="${esc(ctx.selectedId ?? "")}"]{outline:3px solid var(--p);outline-offset:-3px}` : "";
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
+  const st = ctx.site ?? {};
+  const seo = ctx.seo ?? {};
+  const live = ctx.mode === "live";
+  const desc = seo.description ? esc(seo.description) : "";
+  const og = safeImage(seo.image);
+  const fav = safeImage(st.favicon);
+  const pixel = live && st.metaPixelId && /^\d{6,20}$/.test(st.metaPixelId) ? st.metaPixelId : "";
+  const ga = live && st.gaId && /^G-[A-Z0-9]{4,15}$/i.test(st.gaId) ? st.gaId : "";
+  const wa = str(st.whatsapp).replace(/\D/g, "");
+  const ms = str(st.messenger).trim().replace(/^https?:\/\/(www\.)?(m\.me|facebook\.com|messenger\.com\/t)\//i, "").replace(/[^\w.-]/g, "");
+  const fab = st.chatButton && (wa || ms) ? `<div class="fab">${wa ? `<a class="wa" href="https://wa.me/${wa}" target="_blank" rel="noopener" aria-label="WhatsApp">WA</a>` : ""}${ms ? `<a class="ms" href="https://m.me/${esc(ms)}" target="_blank" rel="noopener" aria-label="Messenger">MSG</a>` : ""}</div>` : "";
+  const head = [
+    desc ? `<meta name="description" content="${desc}">` : "",
+    `<meta property="og:title" content="${esc(seo.title || title)}">`,
+    desc ? `<meta property="og:description" content="${desc}">` : "",
+    og ? `<meta property="og:image" content="${esc(og)}">` : "",
+    seo.url ? `<link rel="canonical" href="${esc(seo.url)}">` : "",
+    fav ? `<link rel="icon" href="${esc(fav)}">` : "",
+    pixel ? `<script>!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init','${pixel}');fbq('track','PageView');</script>` : "",
+    ga ? `<script async src="https://www.googletagmanager.com/gtag/js?id=${ga}"></script><script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());gtag('config','${ga}');</script>` : "",
+  ].join("");
+  const widget = live && st.chatWidget && ctx.widgetKey && /^wk_[\w-]+$/.test(ctx.widgetKey) ? `<script src="/widget.js" data-key="${ctx.widgetKey}" async></script>` : "";
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(seo.title || title)}</title>${head}
 ${font.href ? `<link rel="stylesheet" href="${font.href}">` : ""}<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;600&display=swap">
-<style>${css(ctx.theme)}${previewCss}</style></head><body>${body}${cartScript(ctx)}</body></html>`;
+<style>${css(ctx.theme)}${previewCss}</style></head><body>${body}${widget ? "" : fab}${cartScript(ctx)}${widget}</body></html>`;
 }
 
-const wrapBlock = (b: Block, ctx: RenderCtx) => (ctx.mode === "preview" ? `<div data-block-id="${esc(b.id)}">${block(b, ctx)}</div>` : block(b, ctx));
+/** Every block sits in a wrapper that carries its style settings (background, spacing, which screens, section id). */
+function wrapBlock(b: Block, ctx: RenderCtx) {
+  const p = b.props ?? {};
+  const cls = [
+    p._bg && p._bg !== "default" ? `bg-${p._bg}` : "",
+    p._space && p._space !== "normal" ? `sp-${p._space}` : "",
+    p._hide === "phones only" ? "hide-desktop" : p._hide === "computers only" ? "hide-mobile" : "",
+  ].filter((c) => /^[a-z-]+$/.test(c));
+  const anchor = str(p._anchor).trim().replace(/^#/, "").toLowerCase().replace(/[^a-z0-9-]/g, "");
+  const html = block(b, ctx);
+  if (!cls.length && !anchor && ctx.mode !== "preview") return html;
+  return `<div${ctx.mode === "preview" ? ` data-block-id="${esc(b.id)}"` : ""}${cls.length ? ` class="${cls.join(" ")}"` : ""}${anchor ? ` id="${anchor}"` : ""}>${html}</div>`;
+}
 
 export function renderPage(page: { title: string; blocks: Block[] }, ctx: RenderCtx) {
   const body = page.blocks.length ? page.blocks.map((b) => wrapBlock(b, ctx)).join("") : `<div class="wrap sec"><p class="muted">This page is empty. Drag blocks in from the left.</p></div>`;

@@ -13,6 +13,7 @@ import { runAiReply, runCommentAi, runInsight } from "../ai/pipeline.ts";
 import { indexKnowledgeSource } from "../ai/knowledge.ts";
 import { Queue } from "bullmq";
 import { syncAllAds } from "../routes/ads.ts";
+import { runDuePosts } from "../services/posts.ts";
 import { createRedis } from "../lib/redis.ts";
 
 /** inbound: turn a stored webhook event into messages and comments. */
@@ -66,6 +67,9 @@ export function registerJobs() {
   });
   registerHandler("courier", () => syncCourierStatuses());
   registerHandler("ads", () => syncAllAds());
+  registerHandler("posts", async () => {
+    await runDuePosts();
+  });
 }
 
 /** Repeating jobs: courier status sync every 30 minutes. */
@@ -75,8 +79,11 @@ export async function scheduleRepeating() {
     await q.upsertJobScheduler("courier-sync", { every: 30 * 60_000 }, { name: "courier", data: {} });
     const ads = new Queue("ads", { connection: createRedis() });
     await ads.upsertJobScheduler("ads-sync", { every: 6 * 3600_000 }, { name: "ads", data: {} });
+    const posts = new Queue("posts", { connection: createRedis() });
+    await posts.upsertJobScheduler("posts-due", { every: 60_000 }, { name: "posts", data: {} });
   } else {
     setInterval(() => enqueue("courier", {}).catch(() => {}), 30 * 60_000).unref();
     setInterval(() => enqueue("ads", {}).catch(() => {}), 6 * 3600_000).unref();
+    setInterval(() => enqueue("posts", {}).catch(() => {}), 60_000).unref();
   }
 }

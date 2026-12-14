@@ -16,7 +16,7 @@
   const NAV = [
     { label: "Conversations", items: [["messages", "Messages", "i-inbox"], ["comments", "Comments", "i-comment"]] },
     { label: "Sell", items: [["orders", "Orders", "i-box"], ["pos", "Point of sale", "i-register"], ["leads", "Leads", "i-lead"], ["inventory", "Inventory", "i-stack"], ["website", "Website", "i-globe"]] },
-    { label: "Grow", items: [["ads", "Ads manager", "i-megaphone"], ["posts", "Posts", "i-post", "later"], ["automation", "Automation", "i-flow", "later"]] },
+    { label: "Grow", items: [["ads", "Ads manager", "i-megaphone"], ["posts", "Posts", "i-post"], ["automation", "Automation", "i-flow"]] },
     { label: "Understand", items: [["dashboard", "Dashboard", "i-grid"], ["reports", "Profit and loss", "i-chart"], ["calls", "Call center", "i-phone"]] },
     { label: "Workspace", items: [["store", "Couriers and payments", "i-store"], ["settings", "AI and brand voice", "i-gear"]] }
   ];

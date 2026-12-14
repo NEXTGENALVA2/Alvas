@@ -39,6 +39,12 @@ function dryRun(type: ChannelType): ChannelAdapter {
     },
     hideComment: async (_c, id, hidden) => console.log(`[dry-run ${type}] comment ${id} hidden=${hidden}`),
     deleteComment: async (_c, id) => console.log(`[dry-run ${type}] comment ${id} deleted`),
+    publishPost: async (c, post) => {
+      if (!adapters[type].publishPost) throw new Error(`${c.name} (${type.toLowerCase()}) cannot publish posts`);
+      if (type === "INSTAGRAM" && !post.mediaUrls.length) throw new Error("Instagram posts need at least one picture");
+      console.log(`[dry-run ${type}] post on ${c.name}: ${post.caption.slice(0, 80)} (+${post.mediaUrls.length} pictures)`);
+      return { externalId: `dry_post_${randomToken(8)}` };
+    },
   };
 }
 

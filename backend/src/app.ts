@@ -21,6 +21,8 @@ import leadRoutes from "./routes/leads.ts";
 import orderRoutes from "./routes/orders.ts";
 import catalogRoutes from "./routes/catalog.ts";
 import aiRoutes from "./routes/ai.ts";
+import automationRoutes from "./routes/automation.ts";
+import postRoutes from "./routes/posts.ts";
 import dashboardRoutes from "./routes/dashboard.ts";
 import widgetRoutes from "./routes/widget.ts";
 import integrationRoutes from "./routes/integrations.ts";
@@ -101,7 +103,7 @@ export async function buildApp() {
 
   await app.register(
     async (api) => {
-      for (const routes of [authRoutes, workspaceRoutes, channelRoutes, webhookRoutes, conversationRoutes, contactRoutes, commentRoutes, leadRoutes, orderRoutes, catalogRoutes, aiRoutes, dashboardRoutes, widgetRoutes, integrationRoutes, payRoutes, posRoutes, accountRoutes, adsRoutes, callRoutes, voiceWebhookRoutes, siteRoutes, storefrontApi]) {
+      for (const routes of [authRoutes, workspaceRoutes, channelRoutes, webhookRoutes, conversationRoutes, contactRoutes, commentRoutes, leadRoutes, orderRoutes, catalogRoutes, aiRoutes, automationRoutes, postRoutes, dashboardRoutes, widgetRoutes, integrationRoutes, payRoutes, posRoutes, accountRoutes, adsRoutes, callRoutes, voiceWebhookRoutes, siteRoutes, storefrontApi]) {
         await api.register(routes);
       }
     },

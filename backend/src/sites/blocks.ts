@@ -221,9 +221,138 @@ export const BLOCKS: BlockDef[] = [
     ],
     defaults: { text: "© My shop. All rights reserved.", facebook: "", instagram: "", showPages: true },
   },
+  {
+    type: "slider",
+    label: "Banner slider",
+    group: "Media",
+    description: "Big pictures that slide by themselves, each with a headline and a button.",
+    fields: [
+      { key: "slides", label: "Slides", type: "lines", help: "One per line: picture link | headline | button text | button link" },
+      { key: "seconds", label: "Seconds per slide", type: "number" },
+      { key: "height", label: "Height", type: "select", options: ["short", "medium", "tall"] },
+    ],
+    defaults: { slides: "https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?w=1600 | Winter sale, up to 30% off | Shop now | #products\nhttps://images.unsplash.com/photo-1523275335684-37898b6baf30?w=1600 | New arrivals every week | See what's new | /shop", seconds: 5, height: "medium" },
+  },
+  {
+    type: "countdown",
+    label: "Offer countdown",
+    group: "Shop",
+    description: "A ticking clock to the end of an offer. Creates urgency on landing pages.",
+    fields: [
+      { key: "heading", label: "Heading", type: "text" },
+      { key: "endsAt", label: "Offer ends", type: "text", help: "Date and time, like 2026-12-31 23:59. Leave empty to count down from each visitor's first visit." },
+      { key: "hours", label: "Hours (when no end date)", type: "number" },
+      { key: "endedText", label: "Text after it ends", type: "text" },
+      { key: "buttonText", label: "Button", type: "text" },
+      { key: "buttonLink", label: "Button link", type: "link" },
+    ],
+    defaults: { heading: "Offer ends in", endsAt: "", hours: 24, endedText: "This offer has ended.", buttonText: "Order now", buttonLink: "#order" },
+  },
+  {
+    type: "order-form",
+    label: "Order form",
+    group: "Shop",
+    description: "Order one product right on the page: quantity, name, phone, address. Perfect for landing pages.",
+    fields: [
+      { key: "heading", label: "Heading", type: "text" },
+      { key: "sku", label: "Product SKU", type: "text", help: "Empty = your first product" },
+      { key: "note", label: "Line under the heading", type: "text" },
+      { key: "buttonText", label: "Button", type: "text" },
+      { key: "online", label: "Offer online payment too", type: "toggle" },
+    ],
+    defaults: { heading: "Order now, pay on delivery", sku: "", note: "Fill in the form and we will call you to confirm.", buttonText: "Confirm order", online: true },
+  },
+  {
+    type: "lead-form",
+    label: "Contact form",
+    group: "Shop",
+    description: "Visitors leave their name and phone. They arrive in Leads so your team can call back.",
+    fields: [
+      { key: "heading", label: "Heading", type: "text" },
+      { key: "text", label: "Text", type: "textarea" },
+      { key: "askMessage", label: "Ask for a message", type: "toggle" },
+      { key: "buttonText", label: "Button", type: "text" },
+      { key: "thanks", label: "Thank-you text", type: "text" },
+    ],
+    defaults: { heading: "Want us to call you?", text: "Leave your number and we will call you back within the hour.", askMessage: true, buttonText: "Call me back", thanks: "Thanks! We will call you soon." },
+  },
+  {
+    type: "stats",
+    label: "Numbers",
+    group: "Content",
+    description: "Big numbers that build trust: happy customers, orders delivered, years in business.",
+    fields: [{ key: "items", label: "Numbers", type: "lines", help: "One per line: number | label" }],
+    defaults: { items: "12,000+ | Happy customers\n64 | Districts we deliver to\n4.9★ | Average rating\n7 days | Easy replacement" },
+  },
+  {
+    type: "steps",
+    label: "How to order",
+    group: "Content",
+    description: "Numbered steps, like how ordering and delivery work.",
+    fields: [
+      { key: "heading", label: "Heading", type: "text" },
+      { key: "items", label: "Steps", type: "lines", help: "One per line: title | text" },
+    ],
+    defaults: { heading: "How to order", items: "Choose | Pick what you like and press Order now\nConfirm | We call you to confirm the order\nReceive | The courier brings it, you pay on delivery" },
+  },
+  {
+    type: "pricing",
+    label: "Packages",
+    group: "Shop",
+    description: "Two or three offers side by side, like single, combo and family pack.",
+    fields: [
+      { key: "heading", label: "Heading", type: "text" },
+      { key: "items", label: "Packages", type: "lines", help: "One per line: name | price | what's included (comma separated) | button link | best (write best to highlight)" },
+      { key: "buttonText", label: "Button", type: "text" },
+    ],
+    defaults: { heading: "Choose your pack", items: "Single | ৳1,650 | 1 charger, 7-day replacement | #order |\nCombo | ৳2,950 | Charger + cable, free delivery, 7-day replacement | #order | best\nFamily | ৳4,200 | 3 chargers, free delivery | #order |", buttonText: "Order" },
+  },
+  {
+    type: "logos",
+    label: "Brand logos",
+    group: "Media",
+    description: "A row of logos: the brands you sell, couriers you use, payment methods.",
+    fields: [
+      { key: "heading", label: "Heading", type: "text" },
+      { key: "items", label: "Logos", type: "lines", help: "One per line: picture link, or a name to show as text" },
+    ],
+    defaults: { heading: "We deliver with", items: "Steadfast\nPathao\nRedX\nbKash\nNagad" },
+  },
+  {
+    type: "posts-feed",
+    label: "Social posts",
+    group: "Media",
+    description: "Your latest Facebook and Instagram posts with pictures, straight from the Posts planner.",
+    fields: [
+      { key: "heading", label: "Heading", type: "text" },
+      { key: "limit", label: "How many", type: "number" },
+      { key: "pageLink", label: "Follow link", type: "link" },
+    ],
+    defaults: { heading: "Follow us", limit: 6, pageLink: "" },
+  },
+  {
+    type: "map",
+    label: "Map",
+    group: "Media",
+    description: "A Google map of your shop or office.",
+    fields: [
+      { key: "heading", label: "Heading", type: "text" },
+      { key: "address", label: "Address to show", type: "text" },
+      { key: "height", label: "Height", type: "select", options: ["short", "medium", "tall"] },
+    ],
+    defaults: { heading: "Visit our shop", address: "Motalib Plaza, Dhaka", height: "medium" },
+  },
 ];
 
 export const BLOCK_TYPES = BLOCKS.map((b) => b.type);
+
+/** Style settings every block has. Stored in props with a leading underscore so they never clash with a block's own fields. */
+export const STYLE_FIELDS: BlockField[] = [
+  { key: "_bg", label: "Background", type: "select", options: ["default", "light", "tint", "dark", "brand"] },
+  { key: "_space", label: "Spacing", type: "select", options: ["normal", "compact", "roomy"] },
+  { key: "_hide", label: "Show on", type: "select", options: ["all screens", "phones only", "computers only"] },
+  { key: "_anchor", label: "Section id", type: "text", help: "Link to it with #id, for example #order" },
+];
 export const blockDef = (type: string) => BLOCKS.find((b) => b.type === type);
 
 let counter = 0;

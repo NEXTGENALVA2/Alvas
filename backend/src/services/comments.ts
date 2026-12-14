@@ -7,6 +7,7 @@ import { adapterFor } from "../channels/index.ts";
 import type { InboundComment } from "../channels/types.ts";
 import type { CommentDecision } from "../ai/types.ts";
 import { upsertLead } from "./leads.ts";
+import { runCommentAutomation } from "./automation.ts";
 
 export async function ingestComment(ev: InboundComment) {
   const channel = await prisma.channel.findUnique({ where: { type_externalId: { type: ev.channelType, externalId: ev.channelExternalId } } });
@@ -34,7 +35,12 @@ export async function ingestComment(ev: InboundComment) {
     },
   });
   emitToWorkspace(channel.workspaceId, "comment.created", comment);
-  await enqueue("comments", { commentId: comment.id });
+  // A matching comment rule (price → DM, hide spam) answers first; the AI only sees what no rule handled.
+  const handled = await runCommentAutomation(comment.id).catch((e) => {
+    console.warn("[automation] comment rules failed", e?.message ?? e);
+    return false;
+  });
+  if (!handled) await enqueue("comments", { commentId: comment.id });
   return comment;
 }
 

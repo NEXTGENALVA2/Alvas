@@ -237,35 +237,37 @@ model Workspace {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  memberships   Membership[]
-  invites       Invite[]
-  channels      Channel[]
-  contacts      Contact[]
-  conversations Conversation[]
-  messages      Message[]
-  posts         Post[]
-  comments      Comment[]
-  leads         Lead[]
-  products      Product[]
-  deliveryZones DeliveryZone[]
-  orders        Order[]
-  couriers      CourierAccount[]
-  aiSettings    AiSettings?
-  knowledge     KnowledgeSource[]
-  aiLogs        AiReplyLog[]
-  usage         UsageRecord[]
-  rules         AutomationRule[]
-  notes         Note[]
-  notifications Notification[]
-  webhookEvents WebhookEvent[]
-  auditLogs     AuditLog[]
-  integrations  Integration[]
-  payments      Payment[]
-  shifts        RegisterShift[]
-  expenses      Expense[]
-  adInsights    AdInsight[]
-  calls         Call[]
-  sites         Site[]
+  memberships    Membership[]
+  invites        Invite[]
+  channels       Channel[]
+  contacts       Contact[]
+  conversations  Conversation[]
+  messages       Message[]
+  posts          Post[]
+  comments       Comment[]
+  leads          Lead[]
+  products       Product[]
+  deliveryZones  DeliveryZone[]
+  orders         Order[]
+  couriers       CourierAccount[]
+  aiSettings     AiSettings?
+  knowledge      KnowledgeSource[]
+  aiLogs         AiReplyLog[]
+  usage          UsageRecord[]
+  rules          AutomationRule[]
+  notes          Note[]
+  notifications  Notification[]
+  webhookEvents  WebhookEvent[]
+  auditLogs      AuditLog[]
+  integrations   Integration[]
+  payments       Payment[]
+  shifts         RegisterShift[]
+  expenses       Expense[]
+  adInsights     AdInsight[]
+  scheduledPosts ScheduledPost[]
+  automationRuns AutomationRun[]
+  calls          Call[]
+  sites          Site[]
 }
 
 model Membership {
@@ -464,15 +466,21 @@ model Message {
 // ---------- comments ----------
 
 model Post {
-  id          String   @id @default(uuid())
-  workspaceId String
-  channelId   String
-  externalId  String
-  title       String
-  caption     String?
-  mediaUrl    String?
-  postedAt    DateTime @default(now())
-  createdAt   DateTime @default(now())
+  id              String   @id @default(uuid())
+  workspaceId     String
+  channelId       String
+  externalId      String
+  title           String
+  caption         String?
+  mediaUrl        String?
+  postedAt        DateTime @default(now())
+  createdAt       DateTime @default(now())
+  /// The planner entry this was published from, if any.
+  scheduledPostId String?
+  url             String?
+  likes           Int      @default(0)
+  shares          Int      @default(0)
+  reach           Int      @default(0)
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   channel   Channel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
@@ -768,20 +776,82 @@ model UsageRecord {
 // ---------- automation ----------
 
 model AutomationRule {
-  id          String   @id @default(uuid())
+  id          String    @id @default(uuid())
   workspaceId String
   name        String
-  keywords    String[] @default([])
+  /// message | comment | new_conversation | outside_hours | order_status
+  trigger     String    @default("message")
+  /// any | all | exact: how keywords match
+  match       String    @default("any")
+  keywords    String[]  @default([])
+  /// Channel types the rule listens on; empty = every channel.
+  channels    String[]  @default([])
+  /// Trigger settings: { statuses: [...] } for order_status, { days, from, to } for outside_hours, { cooldownHours }
+  config      Json      @default("{}")
+  /// [{ type: "reply" | "comment_reply" | "private_reply" | "hide_comment" | "tag" | "handoff" | "notify" | "lead" | "pause_ai", text?, tag? }]
+  actions     Json      @default("[]")
+  /// Stop the AI from also answering when this rule fires.
+  stopAi      Boolean   @default(true)
   replyText   String?
   addTag      String?
-  handoff     Boolean  @default(false)
-  enabled     Boolean  @default(true)
-  position    Int      @default(0)
-  createdAt   DateTime @default(now())
+  handoff     Boolean   @default(false)
+  enabled     Boolean   @default(true)
+  position    Int       @default(0)
+  runCount    Int       @default(0)
+  lastRunAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  workspace Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  runs      AutomationRun[]
+
+  @@index([workspaceId])
+}
+
+/// One time a rule fired (or was skipped), for the activity log.
+model AutomationRun {
+  id             String   @id @default(uuid())
+  workspaceId    String
+  ruleId         String
+  trigger        String
+  /// Who or what it acted on: a customer name, "Order #1052", a comment
+  subject        String
+  conversationId String?
+  orderId        String?
+  commentId      String?
+  ok             Boolean  @default(true)
+  detail         String?
+  createdAt      DateTime @default(now())
+
+  workspace Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  rule      AutomationRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+  @@index([ruleId, conversationId])
+}
+
+/// A post written in the planner, published to one or more pages now or at a set time.
+model ScheduledPost {
+  id          String    @id @default(uuid())
+  workspaceId String
+  caption     String
+  mediaUrls   String[]  @default([])
+  link        String?
+  channelIds  String[]  @default([])
+  productId   String?
+  /// DRAFT | SCHEDULED | PUBLISHING | PUBLISHED | PARTIAL | FAILED
+  status      String    @default("DRAFT")
+  scheduledAt DateTime?
+  publishedAt DateTime?
+  /// [{ channelId, ok, postId?, externalId?, url?, error? }]
+  results     Json      @default("[]")
+  createdById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
-  @@index([workspaceId])
+  @@index([workspaceId, scheduledAt])
+  @@index([status, scheduledAt])
 }
 
 // ---------- system ----------
@@ -977,14 +1047,30 @@ model Site {
   name         String
   /// { primary, background, text, font, radius, logoUrl }
   theme        Json      @default("{}")
+  /// { favicon, whatsapp, messenger, metaPixelId, gaId, chatButton }
+  settings     Json      @default("{}")
   publishedAt  DateTime?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
-  workspace Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   pages     SitePage[]
+  visits    SiteVisit[]
 
   @@index([workspaceId])
+}
+
+/// Page views per page per day, counted when the public site is served.
+model SiteVisit {
+  id     String   @id @default(uuid())
+  siteId String
+  path   String
+  day    DateTime @db.Date
+  views  Int      @default(0)
+
+  site Site @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@unique([siteId, path, day])
 }
 
 model SitePage {
@@ -999,6 +1085,9 @@ model SitePage {
   publishedBlocks Json?
   sort            Int      @default(0)
   showInNav       Boolean  @default(true)
+  seoTitle        String?
+  seoDescription  String?
+  ogImage         String?
   updatedAt       DateTime @updatedAt
 
   site Site @relation(fields: [siteId], references: [id], onDelete: Cascade)

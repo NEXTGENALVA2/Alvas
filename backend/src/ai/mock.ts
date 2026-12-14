@@ -204,6 +204,33 @@ export const mockProvider: AiProvider = {
     return { decision: { category: "Other", language: lang, confidence: 0.5, action: "review", publicReply: "", sendDm: false, dmText: "" }, usage };
   },
 
+  async caption(ctx) {
+    const p = ctx.product;
+    const price = p ? `৳${(p.pricePaisa / 100).toLocaleString("en-IN")}` : "";
+    const what = p?.name ?? ctx.brief ?? "our new collection";
+    const tags = `#${ctx.business.name.replace(/[^A-Za-z0-9]/g, "")} #OnlineShopBD #CashOnDelivery`;
+    const sets: Record<string, string[]> = {
+      bn: [
+        `✨ নতুন এসেছে: ${what}${price ? `\n💰 দাম মাত্র ${price}` : ""}\n🚚 সারা দেশে ক্যাশ অন ডেলিভারি\n📩 অর্ডার করতে ইনবক্স করুন অথবা কমেন্টে "দাম" লিখুন।\n${tags}`,
+        `${what} এখন স্টকে আছে!${price ? ` মাত্র ${price}।` : ""} সীমিত সংখ্যক, দেরি করবেন না 🔥\nঅর্ডার: ইনবক্স বা হোয়াটসঅ্যাপ।\n${tags}`,
+        `${ctx.business.name} এর পক্ষ থেকে বিশেষ অফার 🎁 ${what}${price ? `, ${price}` : ""}। ঢাকায় ১-২ দিনে ডেলিভারি।`,
+      ],
+      "bn-Latn": [
+        `✨ Notun eseche: ${what}${price ? `\n💰 Dam matro ${price}` : ""}\n🚚 Shara deshe cash on delivery\n📩 Order korte inbox korun ba comment e "price" likhun.\n${tags}`,
+        `${what} ekhon stock e ache!${price ? ` Matro ${price}.` : ""} Limited stock, deri korben na 🔥\n${tags}`,
+        `${ctx.business.name} er special offer 🎁 ${what}${price ? `, ${price}` : ""}. Dhakay 1-2 dine delivery.`,
+      ],
+      en: [
+        `✨ Just in: ${what}${price ? `\n💰 Only ${price}` : ""}\n🚚 Cash on delivery all over Bangladesh\n📩 Message us or comment "price" to order.\n${tags}`,
+        `${what} is back in stock!${price ? ` ${price}.` : ""} Limited pieces, grab yours today 🔥\n${tags}`,
+        `A little treat from ${ctx.business.name} 🎁 ${what}${price ? ` for ${price}` : ""}. Delivered in 1 to 2 days in Dhaka.`,
+      ],
+    };
+    let options = sets[ctx.language] ?? sets.en;
+    if (ctx.tone === "short") options = options.map((o) => o.split("\n")[0]);
+    return { options, usage: { model: "mock", inputTokens: 0, outputTokens: 0 } };
+  },
+
   async insight(ctx) {
     const asks = ctx.transcript.filter((m) => m.from === "customer").length;
     const lang = detectLang(ctx.transcript.filter((m) => m.from === "customer").map((m) => m.text).join(" "));

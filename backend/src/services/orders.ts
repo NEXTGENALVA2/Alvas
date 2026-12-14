@@ -1,6 +1,7 @@
 import { prisma } from "../lib/prisma.ts";
 import { badRequest, notFound, conflict } from "../lib/errors.ts";
 import { emitToWorkspace } from "../lib/realtime.ts";
+import { afterOrderChange } from "./automation.ts";
 import { decryptJson } from "../lib/crypto.ts";
 import { getProvider, runnerFor, servesCountry } from "../couriers/index.ts";
 import { formatTaka } from "../lib/money.ts";
@@ -166,6 +167,7 @@ export async function createOrder(input: CreateOrderInput): Promise<OrderFull> {
 
   if (conv) await postOrderCard(order);
   emitToWorkspace(input.workspaceId, "order.updated", serializeOrder(order));
+  afterOrderChange(input.workspaceId, order.id, order.status);
   return order;
 }
 
@@ -208,6 +210,7 @@ export async function setOrderStatus(workspaceId: string, orderId: string, statu
     });
   });
   emitToWorkspace(workspaceId, "order.updated", serializeOrder(updated));
+  afterOrderChange(workspaceId, orderId, status);
   return updated;
 }
 
@@ -259,6 +262,7 @@ export async function bookCourier(workspaceId: string, orderId: string, provider
     include: orderInclude,
   });
   emitToWorkspace(workspaceId, "order.updated", serializeOrder(updated));
+  afterOrderChange(workspaceId, orderId, "PICKUP_BOOKED");
   return updated;
 }
 

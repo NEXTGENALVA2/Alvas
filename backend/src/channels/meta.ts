@@ -33,7 +33,43 @@ export const messenger: ChannelAdapter = {
   async deleteComment(channel, commentId) {
     await postJson(graph(`${commentId}?access_token=${encodeURIComponent(token(channel))}`), undefined, {}, "DELETE");
   },
+  publishPost: publishFacebook,
 };
+
+/** Facebook page post: text (+ link), one photo, or several photos in one post. */
+async function publishFacebook(channel: Parameters<NonNullable<ChannelAdapter["publishPost"]>>[0], post: Parameters<NonNullable<ChannelAdapter["publishPost"]>>[1]) {
+  const t = encodeURIComponent(token(channel));
+  const pageId = channel.externalId;
+  let id: string;
+  if (post.mediaUrls.length === 1) {
+    const res = await postJson(graph(`${pageId}/photos?access_token=${t}`), { url: post.mediaUrls[0], caption: post.caption });
+    id = res.post_id ?? res.id;
+  } else if (post.mediaUrls.length > 1) {
+    const media: string[] = [];
+    for (const url of post.mediaUrls.slice(0, 10)) media.push((await postJson(graph(`${pageId}/photos?access_token=${t}`), { url, published: false })).id);
+    id = (await postJson(graph(`${pageId}/feed?access_token=${t}`), { message: post.caption, attached_media: media.map((m) => ({ media_fbid: m })) })).id;
+  } else {
+    id = (await postJson(graph(`${pageId}/feed?access_token=${t}`), { message: post.caption, ...(post.link ? { link: post.link } : {}) })).id;
+  }
+  return { externalId: id, url: `https://www.facebook.com/${id}` };
+}
+
+/** Instagram needs at least one picture: a container is created, then published. Several pictures become a carousel. */
+async function publishInstagram(channel: Parameters<NonNullable<ChannelAdapter["publishPost"]>>[0], post: Parameters<NonNullable<ChannelAdapter["publishPost"]>>[1]) {
+  if (!post.mediaUrls.length) throw new Error("Instagram posts need at least one picture");
+  const t = encodeURIComponent(token(channel));
+  const ig = channel.externalId;
+  let creation: string;
+  if (post.mediaUrls.length === 1) {
+    creation = (await postJson(graph(`${ig}/media?access_token=${t}`), { image_url: post.mediaUrls[0], caption: post.caption })).id;
+  } else {
+    const children: string[] = [];
+    for (const url of post.mediaUrls.slice(0, 10)) children.push((await postJson(graph(`${ig}/media?access_token=${t}`), { image_url: url, is_carousel_item: true })).id);
+    creation = (await postJson(graph(`${ig}/media?access_token=${t}`), { media_type: "CAROUSEL", children: children.join(","), caption: post.caption })).id;
+  }
+  const res = await postJson(graph(`${ig}/media_publish?access_token=${t}`), { creation_id: creation });
+  return { externalId: res.id };
+}
 
 export const instagram: ChannelAdapter = {
   async sendMessage(channel, threadId, text) {
@@ -57,6 +93,7 @@ export const instagram: ChannelAdapter = {
   async deleteComment(channel, commentId) {
     await postJson(graph(`${commentId}?access_token=${encodeURIComponent(token(channel))}`), undefined, {}, "DELETE");
   },
+  publishPost: publishInstagram,
 };
 
 export const whatsapp: ChannelAdapter = {

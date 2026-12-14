@@ -16,6 +16,22 @@ const shell = (shop: string, body: Block[], extra: Partial<Record<"announcement"
   makeBlock("footer", { text: `© ${new Date().getFullYear()} ${shop}` }),
 ];
 
+/** A one-product landing page; also offered when adding a page ("Landing page"). */
+export const LANDING = (shop: string): Block[] => [
+  makeBlock("announcement", { text: "🔥 Today only: free delivery all over Bangladesh" }),
+  makeBlock("header", { logoText: shop, showCart: false }),
+  makeBlock("hero", { heading: "The charger that fills your phone in 30 minutes", subheading: "65W, three ports, original with 7-day replacement. Cash on delivery.", buttonText: "Order now", buttonLink: "#order", layout: "picture right" }),
+  makeBlock("countdown", { heading: "Offer price ends in", hours: 12, buttonText: "Order before it ends", buttonLink: "#order" }),
+  makeBlock("features", { heading: "Why people choose it", _bg: "tint" }),
+  makeBlock("product-highlight", { badge: "Offer" }),
+  makeBlock("pricing"),
+  makeBlock("testimonials"),
+  makeBlock("steps", { _bg: "light" }),
+  makeBlock("order-form", { _anchor: "order", _bg: "tint" }),
+  makeBlock("faq"),
+  makeBlock("footer", { text: `© ${new Date().getFullYear()} ${shop}`, showPages: false }),
+];
+
 export const TEMPLATES: Template[] = [
   {
     key: "gadget",
@@ -64,6 +80,13 @@ export const TEMPLATES: Template[] = [
         blocks: shell(shop, [makeBlock("hero", { layout: "text only", align: "center" }), makeBlock("products"), makeBlock("faq"), makeBlock("contact")]),
       },
     ],
+  },
+  {
+    key: "landing",
+    name: "Product landing page",
+    description: "One product, one page, made for Facebook ads: offer, countdown, reasons, reviews and an order form.",
+    theme: { primary: "#d0342c", background: "#fffdf8", text: "#231f1c", font: "bangla", radius: 14 },
+    pages: (shop) => [{ path: "/", title: "Home", blocks: LANDING(shop) }],
   },
   {
     key: "blank",

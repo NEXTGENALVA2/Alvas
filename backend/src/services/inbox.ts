@@ -8,6 +8,7 @@ import { adapterFor } from "../channels/index.ts";
 import type { InboundMessage } from "../channels/types.ts";
 import type { Message } from "../generated/prisma/client.ts";
 import type { SenderType } from "../generated/prisma/enums.ts";
+import { runMessageAutomation } from "./automation.ts";
 
 const SOURCE_LABEL: Record<string, string> = {
   MESSENGER: "Facebook page",
@@ -97,7 +98,16 @@ export async function ingestMessage(ev: InboundMessage): Promise<{ messageId: st
   emitToWorkspace(workspaceId, "message.created", { conversationId: conversation.id, message });
   emitToWorkspace(workspaceId, "conversation.updated", { id: updated.id, unreadCount: updated.unreadCount, lastMessageAt: updated.lastMessageAt, lastMessagePreview: updated.lastMessagePreview });
 
-  if (updated.aiActive && !updated.awaitingHuman) {
+  // Automation rules (welcome, away message, keywords) run first and cost no AI credits.
+  const isNew = (await prisma.message.count({ where: { conversationId: conversation.id, direction: "IN" } })) === 1;
+  let stopAi = false;
+  try {
+    ({ stopAi } = await runMessageAutomation({ conversationId: conversation.id, message, isNew }));
+  } catch (err: any) {
+    console.warn("[automation] message rules failed", err?.message ?? err);
+  }
+  const fresh = stopAi ? await prisma.conversation.findUnique({ where: { id: conversation.id } }) : updated;
+  if (!stopAi && fresh && fresh.aiActive && !fresh.awaitingHuman) {
     // Small debounce: customers often send two or three short messages in a row.
     await enqueue("ai-reply", { conversationId: conversation.id, triggerMessageId: message.id }, { delay: 1200, jobId: `ai-${message.id}` });
   }

@@ -8,6 +8,17 @@ import { prisma } from "../src/lib/prisma.ts";
 import { encrypt, encryptJson } from "../src/lib/crypto.ts";
 import { detectLang } from "../src/lib/lang.ts";
 import type { ChannelType, OrderStatus, SenderType } from "../src/generated/prisma/enums.ts";
+import { RULE_TEMPLATES } from "../src/services/automation.ts";
+import { LANDING } from "../src/sites/templates.ts";
+
+/** Free stock photos (Unsplash) so the demo website and POS have pictures. */
+const PRODUCT_IMAGES: Record<string, string[]> = {
+  "PB-20K": ["https://images.unsplash.com/photo-1609091839311-d5365f9ff1c5?w=900", "https://images.unsplash.com/photo-1585995603413-eb35b5f4a50b?w=900"],
+  "TWS-PRO": ["https://images.unsplash.com/photo-1590658268037-6bf12165a8df?w=900", "https://images.unsplash.com/photo-1606220588913-b3aacb4d2f46?w=900"],
+  "GAN-65": ["https://images.unsplash.com/photo-1583863788434-e58a36330cf0?w=900"],
+  "CBL-C1": ["https://images.unsplash.com/photo-1601524909162-ae8725290836?w=900"],
+  "WCH-S2": ["https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=900", "https://images.unsplash.com/photo-1508685096489-7aacd43bd3b1?w=900"],
+};
 
 const SLUG = "example-gadget-house";
 const now = Date.now();
@@ -75,7 +86,8 @@ async function main() {
     ["CBL-C1", "Type-C cable, 1 m braided", 350, 140, 160, "8941100000042", "Braided Type-C to Type-C, 60W."],
     ["WCH-S2", "Smart watch S2", 3200, 0, 2350, "8941100000059", "Heart rate, sleep and 14-day battery."],
   ] as const) {
-    const p = await prisma.product.create({ data: { workspaceId: W, sku, name, pricePaisa: price * 100, stock, costPaisa: cost * 100, barcode, description } });
+    const images = PRODUCT_IMAGES[sku] ?? [];
+    const p = await prisma.product.create({ data: { workspaceId: W, sku, name, pricePaisa: price * 100, stock, costPaisa: cost * 100, barcode, description, images } });
     costs[name] = cost;
     products[name] = p.id;
   }
@@ -297,7 +309,8 @@ async function main() {
   ] as const;
   let k = 0;
   for (const p of posts) {
-    const post = await prisma.post.create({ data: { workspaceId: W, channelId: channels[p.ch].id, externalId: `demo_post_${k}`, title: p.title, postedAt: p.at } });
+    const media = p.ch === "messenger" ? PRODUCT_IMAGES["PB-20K"][0] : PRODUCT_IMAGES["TWS-PRO"][1];
+    const post = await prisma.post.create({ data: { workspaceId: W, channelId: channels[p.ch].id, externalId: `demo_post_${k}`, title: p.title, caption: p.title, mediaUrl: media, postedAt: p.at, reach: 3200 + k * 410, likes: 180 + k * 23, shares: 14 + k } });
     for (const [name, text, category, reply, state, at] of p.comments) {
       await prisma.comment.create({
         data: { workspaceId: W, postId: post.id, externalId: `demo_comment_${k++}`, authorName: name, text, lang: detectLang(text), category, reply, state, repliedBy: reply ? "AI" : null, repliedAt: reply ? at : null, confidence: 0.9, createdAt: at },
@@ -432,14 +445,64 @@ Power bank 20000mAh: 1-year warranty. GaN charger 65W: 1-year warranty. Smart wa
     });
   }
 
-  // A published website from the gadget template.
+  // A published website from the gadget template, with pictures, a landing page and some visits.
   const t = templateOf("gadget");
-  await prisma.site.create({
+  const withPictures = (blocks: any[]) =>
+    blocks.map((b) =>
+      b.type === "hero" ? { ...b, props: { ...b.props, image: PRODUCT_IMAGES["PB-20K"][0] } } : b.type === "image-text" ? { ...b, props: { ...b.props, image: "https://images.unsplash.com/photo-1556740738-b6a63e27c4df?w=1200" } } : b.type === "gallery" ? { ...b, props: { ...b.props, images: Object.values(PRODUCT_IMAGES).flat().slice(0, 6).join("\n") } } : b,
+    );
+  const landing = LANDING(ws.name).map((b) => (b.type === "hero" ? { ...b, props: { ...b.props, image: PRODUCT_IMAGES["GAN-65"][0] } } : b.type === "product-highlight" || b.type === "order-form" ? { ...b, props: { ...b.props, sku: "GAN-65" } } : b));
+  const sitePages = [...t.pages(ws.name).map((pg) => ({ ...pg, blocks: withPictures(pg.blocks) })), { path: "/charger-offer", title: "Charger offer", blocks: landing }];
+  const site = await prisma.site.create({
     data: {
       workspaceId: W, name: ws.name, slug: "example-gadget", theme: t.theme as any, publishedAt: new Date(),
-      pages: { create: t.pages(ws.name).map((pg, i) => ({ path: pg.path, title: pg.title, blocks: pg.blocks as any, publishedBlocks: pg.blocks as any, sort: i })) },
+      settings: { whatsapp: "8801700000900", messenger: "examplegadgethouse", chatButton: true } as any,
+      pages: {
+        create: sitePages.map((pg, i) => ({
+          path: pg.path, title: pg.title, blocks: pg.blocks as any, publishedBlocks: pg.blocks as any, sort: i, showInNav: pg.path !== "/charger-offer",
+          seoDescription: pg.path === "/" ? "Original gadgets in Dhaka: power banks, chargers, earbuds. Cash on delivery all over Bangladesh." : null,
+        })),
+      },
     },
   });
+  const visitRows = [];
+  for (let d = 0; d < 30; d++) {
+    const day = new Date(new Date(Date.now() - d * 86400_000).toISOString().slice(0, 10));
+    const wave = 1 + Math.sin(d / 3) * 0.3;
+    for (const [path, base] of [["/", 140], ["/shop", 60], ["/charger-offer", 95], ["/about", 12], ["/p", 45]] as const) visitRows.push({ siteId: site.id, path, day, views: Math.round(base * wave + ((d * 7 + base) % 17)) });
+  }
+  await prisma.siteVisit.createMany({ data: visitRows });
+
+  // ---- automation: ready-made rules, and the planner ----
+  let pos = 1;
+  for (const key of ["welcome", "away", "price", "spam", "shipped", "delivered", "human"]) {
+    const r = RULE_TEMPLATES.find((x) => x.key === key)!.rule;
+    await prisma.automationRule.create({ data: { workspaceId: W, name: r.name, trigger: r.trigger, match: r.match ?? "any", keywords: r.keywords ?? [], config: (r.config ?? {}) as any, actions: r.actions as any, stopAi: r.stopAi ?? true, position: pos++, runCount: [42, 18, 67, 9, 31, 24, 5][pos - 2], lastRunAt: new Date(Date.now() - pos * 3_600_000), enabled: key !== "away" } });
+  }
+  const fb = channels.messenger.id, ig = channels.instagram.id;
+  const at = (days: number, hh: number) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hh, 0, 0, 0); return d; };
+  const planned: { caption: string; media: string[]; ch: string[]; status: string; when: Date; sku?: string }[] = [
+    { caption: "⚡ GaN 65W charger is back! Laptop, phone and earbuds at once.\n💰 ৳1,650 · Cash on delivery\n📩 Comment “price” for details", media: PRODUCT_IMAGES["GAN-65"], ch: [fb, ig], status: "SCHEDULED", when: at(1, 21), sku: "GAN-65" },
+    { caption: "Weekend deal: power bank + cable for ৳2,650 🔋\nOnly this Friday and Saturday.", media: [PRODUCT_IMAGES["PB-20K"][1]], ch: [fb], status: "SCHEDULED", when: at(3, 20), sku: "PB-20K" },
+    { caption: "Smart watch S2 is coming back next week ⌚ Comment “notify” and we will message you first.", media: [PRODUCT_IMAGES["WCH-S2"][0]], ch: [fb, ig], status: "SCHEDULED", when: at(6, 13), sku: "WCH-S2" },
+    { caption: "Customer review of the week ❤️ “Delivered next day, well packed.” Thank you Nusrat!", media: [], ch: [fb], status: "DRAFT", when: at(0, 0) },
+  ];
+  for (const p of planned) {
+    const productId = p.sku ? products[Object.keys(products).find((n) => n.includes(p.sku === "GAN-65" ? "GaN" : p.sku === "PB-20K" ? "Power bank" : "Smart watch"))!] : null;
+    await prisma.scheduledPost.create({ data: { workspaceId: W, caption: p.caption, mediaUrls: p.media, channelIds: p.ch, productId, status: p.status, scheduledAt: p.status === "SCHEDULED" ? p.when : null, createdById: ayesha.id } });
+  }
+  // Two posts that already went out through the planner, so the calendar has history.
+  for (const [i, days] of [[0, -2], [1, -5]] as const) {
+    const sku = i ? "CBL-C1" : "TWS-PRO";
+    const caption = i ? "Braided Type-C cable, 60W, ৳350. Buy 3 get free delivery 🚚" : "Earbuds Pro in white are here 🎧 30 hours of battery. ৳1,850, cash on delivery.";
+    const sp = await prisma.scheduledPost.create({ data: { workspaceId: W, caption, mediaUrls: [PRODUCT_IMAGES[sku][0]], channelIds: [fb, ig], status: "PUBLISHED", scheduledAt: at(days, 21), publishedAt: at(days, 21), createdById: ayesha.id } });
+    const results = [];
+    for (const [ch, chId] of [["fb", fb], ["ig", ig]] as const) {
+      const post = await prisma.post.create({ data: { workspaceId: W, channelId: chId, externalId: `demo_planned_${i}_${ch}`, title: caption.slice(0, 60), caption, mediaUrl: PRODUCT_IMAGES[sku][0], postedAt: at(days, 21), scheduledPostId: sp.id, reach: 2400 + i * 900 + (ch === "ig" ? 700 : 0), likes: 140 + i * 40, shares: 9 + i } });
+      results.push({ channelId: chId, ok: true, postId: post.id, externalId: post.externalId });
+    }
+    await prisma.scheduledPost.update({ where: { id: sp.id }, data: { results } });
+  }
 
   console.log(`Seeded "${ws.name}" (workspace id ${W}). Sign in as ayesha@example.com / password123`);
   console.log(`Website: /s/example-gadget`);

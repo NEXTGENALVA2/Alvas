@@ -39,4 +39,17 @@ export interface ChannelAdapter {
   privateReply?(channel: Channel, commentExternalId: string, text: string): Promise<SendResult>;
   hideComment?(channel: Channel, commentExternalId: string, hidden: boolean): Promise<void>;
   deleteComment?(channel: Channel, commentExternalId: string): Promise<void>;
+  /** Publish a post on the page / account / channel itself (the Posts planner). */
+  publishPost?(channel: Channel, post: OutboundPost): Promise<PublishResult>;
+}
+
+export interface OutboundPost {
+  caption: string;
+  /** Public https image links. */
+  mediaUrls: string[];
+  link?: string | null;
+}
+export interface PublishResult {
+  externalId: string;
+  url?: string;
 }

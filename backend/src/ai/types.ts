@@ -77,4 +77,15 @@ export interface AiProvider {
   reply(ctx: ReplyContext): Promise<{ decision: ReplyDecision; usage: Usage }>;
   comment(ctx: { business: ReplyContext["business"]; settings: ReplyContext["settings"]; catalog: CatalogItem[]; zones: ReplyContext["zones"]; postTitle: string; author: string; text: string }): Promise<{ decision: CommentDecision; usage: Usage }>;
   insight(ctx: { contact: ReplyContext["contact"]; transcript: ReplyContext["transcript"]; recentOrders: ReplyContext["recentOrders"] }): Promise<{ text: string; usage: Usage }>;
+  /** Social media captions for the Posts planner: a few options to pick from. */
+  caption(ctx: CaptionContext): Promise<{ options: string[]; usage: Usage }>;
+}
+
+export interface CaptionContext {
+  business: { name: string; place?: string | null };
+  product?: { name: string; pricePaisa: number; description?: string | null; stock: number } | null;
+  brief?: string | null;
+  language: "bn" | "en" | "bn-Latn";
+  tone: "friendly" | "offer" | "premium" | "short";
+  currency: string;
 }

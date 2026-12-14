@@ -149,19 +149,5 @@ export default async function aiRoutes(app: FastifyInstance) {
       byKind: Object.fromEntries(byKind.map((k) => [k.kind, k._count])),
     };
   });
-
-  // ---- automation: keyword rules that run before the AI ----
-  const RuleBody = z.object({ name: z.string().min(1), keywords: z.array(z.string().min(1)).min(1), replyText: z.string().nullable().optional(), addTag: z.string().nullable().optional(), handoff: z.boolean().default(false), enabled: z.boolean().default(true), position: z.number().int().default(0) });
-  r.get("/automation/rules", { onRequest: [app.member()], schema: { tags: ["automation"] } }, async (req) => prisma.automationRule.findMany({ where: { workspaceId: req.ctx.workspaceId }, orderBy: { position: "asc" } }));
-  r.post("/automation/rules", { onRequest: [app.member("ADMIN")], schema: { tags: ["automation"], body: RuleBody } }, async (req, reply) => reply.code(201).send(await prisma.automationRule.create({ data: { ...req.body, workspaceId: req.ctx.workspaceId } })));
-  r.patch("/automation/rules/:id", { onRequest: [app.member("ADMIN")], schema: { tags: ["automation"], params: IdParam, body: RuleBody.partial() } }, async (req) => {
-    const res = await prisma.automationRule.updateMany({ where: { id: req.params.id, workspaceId: req.ctx.workspaceId }, data: req.body });
-    if (!res.count) throw notFound("Rule");
-    return prisma.automationRule.findUniqueOrThrow({ where: { id: req.params.id } });
-  });
-  r.delete("/automation/rules/:id", { onRequest: [app.member("ADMIN")], schema: { tags: ["automation"], params: IdParam } }, async (req) => {
-    const res = await prisma.automationRule.deleteMany({ where: { id: req.params.id, workspaceId: req.ctx.workspaceId } });
-    if (!res.count) throw notFound("Rule");
-    return { ok: true };
-  });
+  // Automation rules live in routes/automation.ts.
 }

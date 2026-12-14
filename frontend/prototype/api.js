@@ -228,6 +228,8 @@
       // Calls ring every agent's screen (modules.js draws the banner).
       sock.on("call.incoming", (c) => window.__onCall && window.__onCall("incoming", c));
       sock.on("call.updated", (c) => window.__onCall && window.__onCall("updated", c));
+      sock.on("post.updated", (p) => window.__onLive && window.__onLive("post", p));
+      sock.on("automation.ran", (r) => window.__onLive && window.__onLive("automation", r));
       sock.on("ai.replied", (p) => { window.__toast && window.__toast(`AI replied in ${(p.latencyMs / 1000).toFixed(1)} s.`); });
     };
     document.head.appendChild(s);
@@ -281,7 +283,7 @@
     window.DATA = data;
     paintShell(data);
     // modules.js registers the newer screens before app.js draws the first page.
-    await new Promise((res) => { const m = document.createElement("script"); m.src = "modules.js"; m.onload = m.onerror = res; document.body.appendChild(m); });
+    for (const src of ["modules.js", "modules2.js"]) await new Promise((res) => { const m = document.createElement("script"); m.src = src; m.onload = m.onerror = res; document.body.appendChild(m); });
     const app = document.createElement("script");
     app.src = "app.js";
     document.body.appendChild(app);

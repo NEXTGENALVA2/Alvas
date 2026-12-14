@@ -667,13 +667,14 @@
     loading("Loading your website");
     try {
       const [sites, defs] = await Promise.all([API.get("/sites"), API.get("/sites/blocks")]);
-      wb.defs = defs.blocks; wb.templates = defs.templates; wb.site = sites[0] || null;
+      wb.defs = defs.blocks; wb.templates = defs.templates; wb.styleFields = defs.styleFields || []; wb.pageTemplates = defs.pageTemplates || []; wb.site = sites[0] || null;
     } catch (e) { fail(e); return; }
     if (stale("website")) return;
     if (!wb.site) return drawTemplates();
     if (!wb.site.pages.some((p) => p.id === wb.pageId)) wb.pageId = (wb.site.pages.find((p) => p.path === "/") || wb.site.pages[0]).id;
     loadPage();
     drawBuilder();
+    API.get(`/sites/${wb.site.id}/stats?days=30`).then((k) => { wb.stats = k; if (!wb.sel && $(".builder") && !stale("website")) drawBuilder(); }).catch(() => {});
   };
   function drawTemplates() {
     main().innerHTML = `<div class="page">${head("Website", "Build your own shop website: drag blocks, change the words and colours, and publish. Products, prices and stock come from Inventory, and orders land in Orders.")}
@@ -685,7 +686,21 @@
       try { wb.site = await API.post("/sites", { template: b.dataset.tpl }); wb.pageId = wb.site.pages[0].id; toast("Your website is ready to edit."); loadPage(); drawBuilder(); } catch (e) { b.disabled = false; fail(e); }
     }));
   }
-  function loadPage() { wb.blocks = clone(page().blocks || []); wb.sel = null; }
+  function loadPage() { wb.blocks = clone(page().blocks || []); wb.sel = null; wb.hist = []; wb.fut = []; }
+  // Undo / redo: a snapshot of the block list before each change.
+  const snap = () => { (wb.hist = wb.hist || []).push(JSON.stringify(wb.blocks)); if (wb.hist.length > 60) wb.hist.shift(); wb.fut = []; const u = $("[data-undo]"), r = $("[data-redo]"); if (u) u.disabled = false; if (r) r.disabled = true; };
+  function undoRedo(dir) {
+    const from = dir < 0 ? wb.hist : wb.fut, to = dir < 0 ? wb.fut : wb.hist;
+    if (!from || !from.length) return;
+    to.push(JSON.stringify(wb.blocks)); wb.blocks = JSON.parse(from.pop());
+    if (!wb.blocks.some((b) => b.id === wb.sel)) wb.sel = null;
+    setStatus("saving"); savePage(); drawBuilder(); toast(dir < 0 ? "Undone." : "Redone.");
+  }
+  addEventListener("keydown", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "z" || !$(".builder")) return;
+    if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "")) return;
+    e.preventDefault(); undoRedo(e.shiftKey ? 1 : -1);
+  });
 
   const statusText = () => (wb.saving === "saving" ? "Saving…" : wb.saving === "error" ? "Not saved" : "Draft saved");
   const publishText = () => (wb.site.publishedAt ? (wb.site.unpublishedChanges ? "Publish changes" : "Published") : "Publish");
@@ -699,6 +714,7 @@
         <select id="wb-page" class="select">${s.pages.map((x) => `<option value="${x.id}" ${x.id === wb.pageId ? "selected" : ""}>${esc(x.title)} (${esc(x.path)})</option>`).join("")}</select>
         <button class="btn btn--plain btn--sm" type="button" data-add-page>${icon("i-plus", 14)}Page</button>
         <span class="builder__spacer"></span>
+        <button class="icon-btn" type="button" data-undo aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)" ${(wb.hist || []).length ? "" : "disabled"}>${icon("i-undo", 16)}</button><button class="icon-btn" type="button" data-redo aria-label="Redo (Ctrl+Shift+Z)" title="Redo (Ctrl+Shift+Z)" ${(wb.fut || []).length ? "" : "disabled"}>${icon("i-redo", 16)}</button>
         <div class="seg" role="group" aria-label="Preview size"><button type="button" data-dev="desktop" aria-pressed="${wb.device === "desktop"}">Computer</button><button type="button" data-dev="mobile" aria-pressed="${wb.device === "mobile"}">Phone</button></div>
         <span class="builder__status" id="wb-status" role="status">${statusText()}</span>
         <button class="btn btn--sm" type="button" data-publish>${publishText()}</button>
@@ -733,7 +749,8 @@
     const b = wb.blocks.find((x) => x.id === wb.sel), d = defOf(b.type);
     return `<div class="panel-head"><div><span class="muted">Block</span><h2>${esc(d.label)}</h2></div><button class="btn btn--plain btn--sm" type="button" data-deselect>Done</button></div>
       <p class="muted builder__hint">${esc(d.description)}</p>
-      <form class="block-form" id="wb-fields" onsubmit="return false">${d.fields.map((f) => fieldInput(f, b.props[f.key])).join("")}</form>
+      <form class="block-form" id="wb-fields" onsubmit="return false">${d.fields.map((f) => fieldInput(f, b.props[f.key])).join("")}
+        ${wb.styleFields.length ? `<details class="style-box" ${wb.styleOpen ? "open" : ""}><summary>Style: background, spacing, screens</summary>${wb.styleFields.map((f) => fieldInput(f, b.props[f.key] ?? (f.options ? f.options[0] : ""))).join("")}</details>` : ""}</form>
       <div class="page__actions"><button class="btn btn--quiet btn--sm" type="button" data-dup>${icon("i-copy", 14)}Duplicate</button><button class="btn btn--plain btn--sm danger" type="button" data-del>${icon("i-trash", 14)}Remove</button></div>`;
   }
   function fieldInput(f, v) {
@@ -751,8 +768,12 @@
     }
   }
   function siteSettingsHtml() {
-    const s = wb.site, t = s.theme, p = page();
-    return `<div class="panel-head"><div><span class="muted">Look and feel</span><h2>Theme</h2></div></div>
+    const s = wb.site, t = s.theme, p = page(), st = s.settings || {}, k = wb.stats;
+    return `${k ? `<div class="panel-head"><div><span class="muted">Last 30 days</span><h2>Visitors</h2></div></div>
+      <div class="site-stats"><div><span class="fig">${k.views.toLocaleString("en-IN")}</span><span class="muted">views</span></div><div><span class="fig">${k.orders}</span><span class="muted">orders</span></div><div><span class="fig">${k.leads}</span><span class="muted">leads</span></div><div><span class="fig">${(k.conversion * 100).toFixed(1)}%</span><span class="muted">buy rate</span></div></div>
+      <div class="spark" aria-hidden="true">${(() => { const mx = Math.max(1, ...k.days.map((d) => d.views)); return k.days.map((d) => `<i style="height:${Math.max(4, (d.views / mx) * 100)}%" title="${d.day}: ${d.views}"></i>`).join(""); })()}</div>
+      ${k.pages.length ? `<ul class="mini-list">${k.pages.slice(0, 4).map((x) => `<li><span class="fig">${esc(x.path)}</span><span class="fig">${x.views.toLocaleString("en-IN")}</span></li>`).join("")}</ul>` : ""}` : ""}
+      <div class="panel-head"><div><span class="muted">Look and feel</span><h2>Theme</h2></div></div>
       <p class="muted builder__hint">Pick a block in the preview to edit it. These settings apply to every page.</p>
       <form class="block-form" id="wb-theme" onsubmit="return false">
         <div class="three"><div class="field"><label for="th-p">Main colour</label><input type="color" id="th-p" data-t="primary" value="${esc(t.primary)}"></div>
@@ -766,15 +787,51 @@
         <div class="two"><div class="field"><label for="pg-t">Title</label><input class="input" id="pg-t" value="${esc(p.title)}"></div>
         <div class="field"><label for="pg-p">Address</label><input class="input fig" id="pg-p" value="${esc(p.path)}" ${p.path === "/" ? "disabled" : ""}></div></div>
         <label class="check"><input type="checkbox" id="pg-nav" ${p.showInNav ? "checked" : ""}>Show in the menu</label>
-        <div class="page__actions"><button class="btn btn--quiet btn--sm" type="button" data-save-page>Save page</button>${p.path === "/" ? "" : `<button class="btn btn--plain btn--sm danger" type="button" data-del-page>Delete page</button>`}</div>
+        <details class="style-box"><summary>Google and Facebook sharing (SEO)</summary>
+          <div class="field"><label for="pg-st">Search title</label><input class="input" id="pg-st" maxlength="70" value="${esc(p.seoTitle || "")}" placeholder="${esc(p.title)} | ${esc(s.name)}"></div>
+          <div class="field"><label for="pg-sd">Description</label><textarea class="textarea" id="pg-sd" maxlength="170" rows="3" placeholder="One or two sentences shown under the link in Google and Facebook.">${esc(p.seoDescription || "")}</textarea></div>
+          <div class="field"><label for="pg-og">Share picture</label><input class="input" id="pg-og" value="${esc(p.ogImage || "")}" placeholder="https://… link to a picture"></div>
+        </details>
+        <div class="page__actions"><button class="btn btn--quiet btn--sm" type="button" data-save-page>Save page</button><button class="btn btn--plain btn--sm" type="button" data-dup-page>${icon("i-copy", 14)}Duplicate</button>${p.path === "/" ? "" : `<button class="btn btn--plain btn--sm danger" type="button" data-del-page>Delete page</button>`}</div>
       </form>
       <div class="panel-head"><div><span class="muted">Address</span><h2>Domain</h2></div></div>
       <form class="block-form" onsubmit="return false">
         <div class="field"><label for="st-n">Site name</label><input class="input" id="st-n" value="${esc(s.name)}"></div>
         <div class="field"><label for="st-s">Free address</label><input class="input fig" id="st-s" value="${esc(s.slug)}"><span class="field__help">${esc(API.base.replace(/\/api\/v1\/?$/, ""))}/s/<b>${esc(s.slug)}</b></span></div>
         <div class="field"><label for="st-d">Your own domain</label><input class="input fig" id="st-d" value="${esc(s.customDomain || "")}" placeholder="shop.example.com"><span class="field__help">Point the domain's DNS (a CNAME record) at this server, then type it here.</span></div>
+        <h3 class="h-xs">Chat and tracking</h3>
+        <div class="two"><div class="field"><label for="st-wa">WhatsApp number</label><input class="input fig" id="st-wa" value="${esc(st.whatsapp || "")}" placeholder="8801XXXXXXXXX"></div>
+        <div class="field"><label for="st-ms">Messenger link</label><input class="input" id="st-ms" value="${esc(st.messenger || "")}" placeholder="https://m.me/yourpage"></div></div>
+        <label class="check"><input type="checkbox" id="st-cb" ${st.chatButton ? "checked" : ""}>Show a floating chat button</label>
+        <label class="check"><input type="checkbox" id="st-cw" ${st.chatWidget ? "checked" : ""}>Live chat box (answers land in your Inbox)</label>
+        <div class="two"><div class="field"><label for="st-px">Meta Pixel id</label><input class="input fig" id="st-px" value="${esc(st.metaPixelId || "")}" placeholder="123456789012345"></div>
+        <div class="field"><label for="st-ga">Google Analytics id</label><input class="input fig" id="st-ga" value="${esc(st.gaId || "")}" placeholder="G-XXXXXXX"></div></div>
+        <div class="field"><label for="st-fv">Favicon (small tab icon)</label><input class="input" id="st-fv" value="${esc(st.favicon || "")}" placeholder="https://… link to a square picture"></div>
         <div class="page__actions"><button class="btn btn--quiet btn--sm" type="button" data-save-site>Save</button>${s.publishedAt ? `<button class="btn btn--plain btn--sm" type="button" data-unpublish>Take the site offline</button>` : ""}</div>
       </form>`;
+  }
+
+  function addPageDialog() {
+    const dlg = document.createElement("dialog");
+    dlg.className = "modal page-dialog";
+    dlg.innerHTML = `<form method="dialog" class="block-form" id="np-form"><h2>New page</h2>
+      <div class="tpl-pick">${wb.pageTemplates.map((t, i) => `<label class="trig ${i === 0 ? "is-on" : ""}"><input type="radio" name="np-t" value="${t.key}" ${i === 0 ? "checked" : ""}><strong>${esc(t.name)}</strong><span>${esc(t.description)}</span></label>`).join("")}</div>
+      <div class="two"><div class="field"><label for="np-title">Page name</label><input class="input" id="np-title" required maxlength="60" placeholder="Eid offer"></div>
+      <div class="field"><label for="np-path">Address</label><input class="input fig" id="np-path" placeholder="/eid-offer"></div></div>
+      <div class="page__actions"><button class="btn btn--sm" value="ok">Add page</button><button class="btn btn--plain btn--sm" value="cancel" formnovalidate>Cancel</button></div></form>`;
+    document.body.appendChild(dlg);
+    const slug = (t) => "/" + (t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || `page-${wb.site.pages.length + 1}`);
+    let touched = false;
+    $("#np-path", dlg).addEventListener("input", () => { touched = true; });
+    $("#np-title", dlg).addEventListener("input", (e) => { if (!touched) $("#np-path", dlg).value = slug(e.target.value); });
+    $$("input[name=np-t]", dlg).forEach((r) => r.addEventListener("change", () => $$(".trig", dlg).forEach((l) => l.classList.toggle("is-on", l.contains(r) && r.checked))));
+    dlg.addEventListener("close", async () => {
+      const title = $("#np-title", dlg).value.trim(), path = $("#np-path", dlg).value.trim() || slug(title), template = $("input[name=np-t]:checked", dlg).value;
+      const ok = dlg.returnValue === "ok"; dlg.remove();
+      if (!ok || !title) return;
+      try { const pg = await API.post(`/sites/${wb.site.id}/pages`, { title, path: path.startsWith("/") ? path : "/" + path, template }); wb.site = await API.get(`/sites/${wb.site.id}`); wb.pageId = pg.id; loadPage(); drawBuilder(); toast(`${title} added at ${pg.path}.`); } catch (e) { fail(e); }
+    });
+    dlg.showModal(); $("#np-title", dlg).focus();
   }
 
   // ---- preview and saving ----
@@ -804,7 +861,7 @@
       setStatus("saved");
     } catch (e) { setStatus("error"); fail(e); }
   }, 900);
-  const changed = (redraw) => { setStatus("saving"); savePage(); if (redraw) drawBuilder(); else preview(); };
+  const changed = (redraw, noSnap) => { setStatus("saving"); savePage(); if (redraw) drawBuilder(); else preview(); };
   const saveTheme = debounce(async () => { try { await API.patch(`/sites/${wb.site.id}`, { theme: wb.site.theme }); } catch (e) { fail(e); } }, 700);
 
   function insertBlock(type, at) {
@@ -819,7 +876,7 @@
       else if (selIdx >= 0) i = selIdx + 1;
       else i = footer >= 0 && type !== "footer" ? footer : wb.blocks.length;
     }
-    wb.blocks.splice(i, 0, b);
+    snap(); wb.blocks.splice(i, 0, b);
     wb.sel = b.id; wb.tab = "layers";
     toast(`${d.label} added. Edit it on the right.`);
     changed(true);
@@ -831,11 +888,9 @@
     $("#wb-page").addEventListener("change", (e) => { wb.pageId = e.target.value; loadPage(); drawBuilder(); });
     $$("[data-dev]", m).forEach((b) => b.addEventListener("click", () => { wb.device = b.dataset.dev; $(".builder").dataset.device = wb.device; $$("[data-dev]", m).forEach((x) => x.setAttribute("aria-pressed", String(x === b))); }));
     $$("[data-tab]", m).forEach((b) => b.addEventListener("click", () => { wb.tab = b.dataset.tab; drawBuilder(); }));
-    $("[data-add-page]").addEventListener("click", async () => {
-      const title = (prompt("Name of the new page (for example: Offers, Contact, Size guide)") || "").trim(); if (!title) return;
-      const path = "/" + (title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || `page-${wb.site.pages.length + 1}`);
-      try { const pg = await API.post(`/sites/${wb.site.id}/pages`, { title, path }); wb.site = await API.get(`/sites/${wb.site.id}`); wb.pageId = pg.id; loadPage(); drawBuilder(); toast(`${title} added at ${pg.path}.`); } catch (e) { fail(e); }
-    });
+    $("[data-undo]").addEventListener("click", () => undoRedo(-1));
+    $("[data-redo]").addEventListener("click", () => undoRedo(1));
+    $("[data-add-page]").addEventListener("click", addPageDialog);
     $("[data-publish]").addEventListener("click", async (e) => {
       const b = e.currentTarget; b.disabled = true; b.setAttribute("aria-busy", "true");
       try {
@@ -859,7 +914,7 @@
 
     // Layers: select, move with buttons, reorder by dragging, or drop a new block between two.
     $$("[data-select]", m).forEach((b) => b.addEventListener("click", () => { wb.sel = b.dataset.select; drawBuilder(); }));
-    $$("[data-move]", m).forEach((b) => b.addEventListener("click", () => { const i = +b.dataset.move, j = i + +b.dataset.dir; [wb.blocks[i], wb.blocks[j]] = [wb.blocks[j], wb.blocks[i]]; changed(true); }));
+    $$("[data-move]", m).forEach((b) => b.addEventListener("click", () => { const i = +b.dataset.move, j = i + +b.dataset.dir; snap(); [wb.blocks[i], wb.blocks[j]] = [wb.blocks[j], wb.blocks[i]]; changed(true); }));
     const clearMarks = () => $$(".layer", m).forEach((x) => x.classList.remove("drop-before", "drop-after"));
     $$("[data-layer]", m).forEach((li) => {
       const after = (e) => { const r = li.getBoundingClientRect(); return e.clientY > r.top + r.height / 2; };
@@ -874,7 +929,7 @@
         const from = wb.dragIndex; endDrag();
         if (from < to) to--;
         if (from === to) return;
-        const [moved] = wb.blocks.splice(from, 1); wb.blocks.splice(to, 0, moved); changed(true);
+        snap(); const [moved] = wb.blocks.splice(from, 1); wb.blocks.splice(to, 0, moved); changed(true);
       });
     });
 
@@ -883,28 +938,33 @@
     if (ff) {
       const b = wb.blocks.find((x) => x.id === wb.sel);
       $$("[data-f]", ff).forEach((el) => el.addEventListener(el.type === "checkbox" || el.tagName === "SELECT" ? "change" : "input", () => {
+        if (!wb.typing) snap(); clearTimeout(wb.typing); wb.typing = setTimeout(() => { wb.typing = null; }, 1200);
         b.props[el.dataset.f] = el.type === "checkbox" ? el.checked : el.type === "number" ? Number(el.value) : el.value;
         changed(false);
       }));
       $("[data-deselect]").addEventListener("click", () => { wb.sel = null; drawBuilder(); });
-      $("[data-dup]").addEventListener("click", () => { const i = wb.blocks.findIndex((x) => x.id === wb.sel); const copy = { ...clone(wb.blocks[i]), id: newId() }; wb.blocks.splice(i + 1, 0, copy); wb.sel = copy.id; changed(true); });
-      $("[data-del]").addEventListener("click", () => { const i = wb.blocks.findIndex((x) => x.id === wb.sel); const [gone] = wb.blocks.splice(i, 1); wb.sel = null; changed(true); toast(`${defOf(gone.type).label} removed.`); });
+      $(".style-box", ff)?.addEventListener("toggle", (e) => { wb.styleOpen = e.target.open; });
+      $("[data-dup]").addEventListener("click", () => { snap(); const i = wb.blocks.findIndex((x) => x.id === wb.sel); const copy = { ...clone(wb.blocks[i]), id: newId() }; wb.blocks.splice(i + 1, 0, copy); wb.sel = copy.id; changed(true); });
+      $("[data-del]").addEventListener("click", () => { snap(); const i = wb.blocks.findIndex((x) => x.id === wb.sel); const [gone] = wb.blocks.splice(i, 1); wb.sel = null; changed(true); toast(`${defOf(gone.type).label} removed.`); });
     }
     const tf = $("#wb-theme");
     if (tf) {
       $$("[data-t]", tf).forEach((el) => el.addEventListener(el.tagName === "SELECT" ? "change" : "input", () => { wb.site.theme[el.dataset.t] = el.type === "range" ? Number(el.value) : el.value; if (el.type === "range") $("#th-rv").textContent = `${el.value}px`; preview(); saveTheme(); }));
       $("[data-save-page]").addEventListener("click", async () => {
         try {
-          await API.patch(`/sites/${wb.site.id}/pages/${wb.pageId}`, { title: $("#pg-t").value.trim(), ...(page().path === "/" ? {} : { path: $("#pg-p").value.trim() }), showInNav: $("#pg-nav").checked, blocks: wb.blocks });
+          await API.patch(`/sites/${wb.site.id}/pages/${wb.pageId}`, { title: $("#pg-t").value.trim(), ...(page().path === "/" ? {} : { path: $("#pg-p").value.trim() }), showInNav: $("#pg-nav").checked, blocks: wb.blocks, seoTitle: $("#pg-st").value.trim() || null, seoDescription: $("#pg-sd").value.trim() || null, ogImage: $("#pg-og").value.trim() || null });
           wb.site = await API.get(`/sites/${wb.site.id}`); loadPage(); drawBuilder(); toast("Page saved.");
         } catch (e) { fail(e); }
+      });
+      $("[data-dup-page]").addEventListener("click", async () => {
+        try { const pg = await API.post(`/sites/${wb.site.id}/pages/${wb.pageId}/duplicate`, {}); wb.site = await API.get(`/sites/${wb.site.id}`); wb.pageId = pg.id; loadPage(); drawBuilder(); toast(`Copy made at ${pg.path}. It is hidden from the menu.`); } catch (e) { fail(e); }
       });
       $("[data-del-page]")?.addEventListener("click", async () => {
         if (!confirm(`Delete the page “${page().title}”? This cannot be undone.`)) return;
         try { await API.del(`/sites/${wb.site.id}/pages/${wb.pageId}`); wb.site = await API.get(`/sites/${wb.site.id}`); wb.pageId = wb.site.pages[0].id; loadPage(); drawBuilder(); toast("Page deleted."); } catch (e) { fail(e); }
       });
       $("[data-save-site]").addEventListener("click", async () => {
-        try { wb.site = await API.patch(`/sites/${wb.site.id}`, { name: $("#st-n").value.trim(), slug: $("#st-s").value.trim().toLowerCase(), customDomain: $("#st-d").value.trim().toLowerCase() || null }); drawBuilder(); toast("Saved."); } catch (e) { fail(e); }
+        try { wb.site = await API.patch(`/sites/${wb.site.id}`, { name: $("#st-n").value.trim(), slug: $("#st-s").value.trim().toLowerCase(), customDomain: $("#st-d").value.trim().toLowerCase() || null, settings: { whatsapp: $("#st-wa").value.replace(/[^\d]/g, ""), messenger: $("#st-ms").value.trim(), chatButton: $("#st-cb").checked, chatWidget: $("#st-cw").checked, metaPixelId: $("#st-px").value.trim(), gaId: $("#st-ga").value.trim(), favicon: $("#st-fv").value.trim() } }); drawBuilder(); toast("Saved."); } catch (e) { fail(e); }
       });
       $("[data-unpublish]")?.addEventListener("click", async () => {
         if (!confirm("Take the website offline? Visitors will see a ‘coming soon’ page until you publish again.")) return;

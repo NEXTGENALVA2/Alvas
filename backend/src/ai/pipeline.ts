@@ -39,18 +39,7 @@ export async function runAiReply({ conversationId, triggerMessageId }: { convers
   if (settings.mode === "OFF") return;
   if (!newest.text || isEmojiOnly(newest.text)) return;
 
-  // Keyword rules run first and cost no AI credits.
-  const rules = await prisma.automationRule.findMany({ where: { workspaceId, enabled: true }, orderBy: { position: "asc" } });
-  const lower = newest.text.toLowerCase();
-  const rule = rules.find((r) => r.keywords.some((k) => lower.includes(k.toLowerCase())));
-  if (rule) {
-    if (rule.addTag) await prisma.conversation.update({ where: { id: conversationId }, data: { tags: { push: rule.addTag } } });
-    if (rule.handoff) return handoff(workspaceId, conversationId, `rule "${rule.name}" matched`);
-    if (rule.replyText) {
-      await queueReply({ workspaceId, conversationId, text: rule.replyText, senderType: "AI", aiLatencyMs: Date.now() - started, idempotencyKey: `ai-${triggerMessageId}`, meta: { rule: rule.id } });
-      return;
-    }
-  }
+  // Keyword rules already ran when the message arrived (services/automation.ts).
 
   const credits = await creditsLeft(workspaceId);
   if (credits.left <= 0) {
