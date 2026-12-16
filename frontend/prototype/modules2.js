@@ -22,7 +22,50 @@
      POSTS: planner calendar, composer with AI captions, results
      ===================================================================== */
   const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  const PLACE_ICON = { MESSENGER: "f", INSTAGRAM: "ig", TELEGRAM: "tg" };
+  // Platform names, badges and colours come from the backend (GET /channels/platforms, loaded by api.js).
+  const platformOf = (type) => (window.DATA.platforms || []).find((p) => p.type === type) || { type, label: type, plural: type, short: type.slice(0, 2).toLowerCase(), color: "oklch(50% 0.02 80)" };
+  const badge = (type, text) => { const p = platformOf(type); return `<span class="badge-ch" style="background:${esc(p.color)}" title="${esc(p.label)}">${esc(text ?? p.short)}</span>`; };
+  const FORMATS = [["post", "Post"], ["reel", "Reel / video"], ["story", "Story"]];
+  const handles = (s) => String(s || "").split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+  /* The text each platform gets and how it counts it, as the server does (channels/postText.ts). */
+  const URLS = /https?:\/\/\S+/g;
+  const seg = typeof Intl !== "undefined" && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
+  function textFor(c, f, caption) {
+    let t = String(caption ?? f.caption).trim();
+    if (c.type === "PINTEREST" || c.type === "REDDIT") { const lines = t.split(/\r?\n/); const i = lines.findIndex((l) => l.trim()); const body = lines.slice(i + 1).join("\n").trim(); t = c.type === "PINTEREST" ? body || t : body; }
+    const tags = [...new Set([...f.mentions, ...f.collaborators].map((m) => m.trim().replace(/^@/, "")).filter(Boolean))];
+    if (tags.length) t += `\n\n${tags.map((m) => "@" + m).join(" ")}`;
+    const short = ["X", "THREADS", "MASTODON", "BLUESKY", "DISCORD"].includes(c.type);
+    if (short && f.link && !t.includes(f.link)) t += `\n${f.link}`;
+    if (((short && !c.video) || c.type === "GOOGLE_BUSINESS") && f.videoUrl && !t.includes(f.videoUrl)) t += `\n${f.videoUrl}`;
+    return t;
+  }
+  function measure(type, text) {
+    if (type === "X" || type === "MASTODON") return [...text.replace(URLS, "x".repeat(23))].length;
+    if (type === "BLUESKY" && seg) return [...seg.segment(text)].length;
+    return [...text].length;
+  }
+  const captionFor = (c, f) => (f.custom && (f.perChannel[c.id] || {}).caption?.trim()) || f.caption;
+  const limitOf = (c, f) => (f.mediaUrls.length && c.maxCharsWithMedia ? c.maxCharsWithMedia : c.maxChars);
+  // The same checks the server runs (postProblem), so the composer can warn before posting.
+  function postProblem(c, f) {
+    const fmt = f.format || "post", pics = f.mediaUrls.length, video = !!f.videoUrl, label = c.platform || c.place;
+    if (!c.formats.includes(fmt)) return `${label} cannot post a ${fmt} from here`;
+    if (fmt === "reel" && !video) return "A reel needs a video link";
+    if (fmt === "story" && !pics && !(c.type === "INSTAGRAM" && video)) return `A ${label} story needs a picture`;
+    if (c.needs === "video" && !video) return `${label} needs a video link`;
+    if (c.needs === "image" && !pics) return `${label} needs a picture`;
+    if (c.needs === "media" && !pics && !(video && c.video)) return `${label} needs ${c.video ? "a picture or a video" : "a picture"}`;
+    if (c.maxChars) { const n = measure(c.type, textFor(c, f, captionFor(c, f))), lim = limitOf(c, f); if (n > lim) return `${label} allows ${lim.toLocaleString("en-IN")} characters and this is ${n.toLocaleString("en-IN")}: write a shorter caption for it with “Change the caption for each page”`; }
+    if (pics > (c.maxImages ?? 10) && c.maxImages) return `${label} takes ${c.maxImages === 1 ? "one picture" : `up to ${c.maxImages} pictures`}; the first ${c.maxImages === 1 ? "one" : c.maxImages} will be used`;
+    return null;
+  }
+  /** Characters used against each picked page's limit, for the pages with a tight one. */
+  function limitsHtml(pages, f) {
+    const tight = pages.filter((c) => c.maxChars && c.maxChars <= 5000);
+    if (!tight.length) return "";
+    return `<span class="char-limits">${tight.map((c) => { const n = measure(c.type, textFor(c, f, captionFor(c, f))), lim = limitOf(c, f); return `<span class="char-limit ${n > lim ? "is-over" : n > lim * 0.9 ? "is-near" : ""}" data-lim="${c.id}">${badge(c.type)}<span class="fig">${n.toLocaleString("en-IN")}/${lim.toLocaleString("en-IN")}</span></span>`; }).join("")}</span>`;
+  }
   const STATUS = { DRAFT: ["Draft", ""], SCHEDULED: ["Scheduled", "chip--ink"], PUBLISHING: ["Publishing", "chip--ink"], PUBLISHED: ["Published", "chip--ok"], PARTIAL: ["Partly published", "chip--warn"], FAILED: ["Failed", "chip--warn"] };
   const ps = { month: null, data: null, channels: [], products: [], published: [], best: null, form: null, options: [] };
   const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -65,11 +108,18 @@
     const b = ps.best && ps.best.best && ps.best.best[0];
     if (day) { at = new Date(`${day}T${String(b ? b.hour : 20).padStart(2, "0")}:00`); if (at < new Date()) at = new Date(Date.now() + 3600_000); }
     at.setMinutes(0, 0, 0);
-    return { id: null, caption: "", mediaUrls: [], link: "", channelIds: ps.channels.filter((c) => c.canPost && c.type !== "TELEGRAM").map((c) => c.id), productId: "", action: day ? "schedule" : "now", scheduledAt: localInput(at), status: "DRAFT", results: [] };
+    return { id: null, caption: "", mediaUrls: [], link: "", channelIds: ps.channels.filter((c) => c.canPost && ["MESSENGER", "INSTAGRAM"].includes(c.type)).map((c) => c.id).slice(0, 4), productId: "", action: day ? "schedule" : "now", scheduledAt: localInput(at), status: "DRAFT", results: [], format: "post", videoUrl: "", perChannel: {}, custom: false, collaborators: [], mentions: [], firstComment: "" };
   }
-  const formFrom = (p) => ({ id: p.id, caption: p.caption, mediaUrls: [...p.mediaUrls], link: p.link || "", channelIds: [...p.channelIds], productId: p.productId || "", action: p.status === "SCHEDULED" ? "schedule" : "draft", scheduledAt: localInput(p.scheduledAt ? new Date(p.scheduledAt) : new Date(Date.now() + 3600_000)), status: p.status, results: p.results, publishedAt: p.publishedAt });
+  const formFrom = (p) => ({ id: p.id, caption: p.caption, mediaUrls: [...p.mediaUrls], link: p.link || "", channelIds: [...p.channelIds], productId: p.productId || "", format: p.format || "post", videoUrl: p.videoUrl || "", perChannel: { ...(p.perChannel || {}) }, custom: Object.values(p.perChannel || {}).some((x) => x && x.caption), collaborators: [...(p.collaborators || [])], mentions: [...(p.mentions || [])], firstComment: p.firstComment || "", action: p.status === "SCHEDULED" ? "schedule" : "draft", scheduledAt: localInput(p.scheduledAt ? new Date(p.scheduledAt) : new Date(Date.now() + 3600_000)), status: p.status, results: p.results, publishedAt: p.publishedAt });
 
+  // Replacing the page blurs the focused field, which fires its "change" and would redraw again mid-draw.
+  let drawing = false;
   function drawPosts() {
+    if (drawing) return;
+    drawing = true;
+    try { drawPostsNow(); } finally { drawing = false; }
+  }
+  function drawPostsNow() {
     const d = ps.data;
     const monthLabel = ps.month.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
     const shift = (n) => { const x = new Date(ps.month.getFullYear(), ps.month.getMonth() + n, 1); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}`; };
@@ -80,7 +130,7 @@
     const waiting = ps.published.reduce((n, p) => n + p.waiting, 0);
     const failed = d.planned.filter((p) => ["FAILED", "PARTIAL"].includes(p.status));
     main().innerHTML = `<div class="page posts-page">
-      ${head("Posts", "Write once and post to your Facebook page, Instagram and Telegram, now or when your customers are online.", `
+      ${head("Posts", `Write once and post to every page and account you pick (${esc((window.DATA.platforms || []).filter((p) => p.post).map((p) => p.label).join(", "))}): posts, reels and stories, with collabs and tags.`, `
         <div class="month-nav"><a class="icon-btn" href="#/posts?m=${shift(-1)}" aria-label="Previous month">${icon("i-back", 18)}</a><strong>${monthLabel}</strong><a class="icon-btn flip" href="#/posts?m=${shift(1)}" aria-label="Next month">${icon("i-back", 18)}</a></div>
         <a class="btn btn--sm" href="#/posts?m=${shift(0)}&new">${icon("i-plus", 16)}New post</a>`)}
       <dl class="kpis"><div><dt>Scheduled, next 7 days</dt><dd class="fig">${upcoming}</dd></div><div><dt>Posted in ${ps.month.toLocaleDateString("en-GB", { month: "long" })}</dt><dd class="fig">${out}</dd></div><div><dt>Average reach per post</dt><dd class="fig">${num(reach)}</dd></div><div><dt>Comments waiting</dt><dd class="fig">${waiting ? `<a href="#/comments">${waiting}</a>` : 0}</dd></div></dl>
@@ -127,7 +177,7 @@
     const ch = p.channel;
     return `<article class="post-card">
       ${p.mediaUrl ? `<img src="${esc(p.mediaUrl)}" alt="" loading="lazy">` : `<div class="post-card__ph">${esc(firstLine(p.caption || p.title).slice(0, 1))}</div>`}
-      <div class="post-card__body"><span class="badge-ch ch-${ch.type.toLowerCase()}">${esc(ch.name)}</span><span class="muted">${dateOf(p.postedAt)}</span>
+      <div class="post-card__body">${badge(ch.type, ch.name)}<span class="muted">${dateOf(p.postedAt)}</span>
         <p>${esc((p.caption || p.title).slice(0, 110))}</p>
         <dl class="post-card__stats"><div><dt>Reach</dt><dd class="fig">${num(p.reach)}</dd></div><div><dt>Likes</dt><dd class="fig">${num(p.likes)}</dd></div><div><dt>Comments</dt><dd class="fig">${num(p.comments)}</dd></div></dl>
         ${p.waiting ? `<a class="chip chip--warn" href="#/comments">${p.waiting} waiting for you</a>` : p.comments ? `<span class="chip">${p.replied} answered${p.hidden ? `, ${p.hidden} hidden` : ""}</span>` : ""}
@@ -147,7 +197,7 @@
       <div class="side-block"><div class="section-head"><h2 class="h-sm">Drafts</h2><span class="muted fig">${ps.data.drafts.length}</span></div>
         ${ps.data.drafts.length ? `<ul class="mini-list">${ps.data.drafts.map((p) => `<li><a href="#/posts?id=${p.id}">${esc(firstLine(p.caption))}</a><span class="muted">${ago(p.updatedAt)}</span></li>`).join("")}</ul>` : `<p class="muted">Ideas you save without a date wait here.</p>`}
       </div>
-      <div class="side-block"><h2 class="h-sm">Pages</h2><ul class="mini-list">${ps.channels.map((c) => `<li><span class="badge-ch ch-${c.type.toLowerCase()}">${esc(c.place)}</span>${esc(c.name)}<span class="muted">${c.canPost ? (c.note ? esc(c.note) : "ready") : "can't post"}</span></li>`).join("")}</ul></div>`;
+      <div class="side-block"><h2 class="h-sm">Pages</h2><ul class="mini-list">${ps.channels.map((c) => `<li>${badge(c.type)}${esc(c.name)}<span class="muted">${c.canPost ? (c.note ? esc(c.note) : "ready") : "can't post"}</span></li>`).join("")}</ul></div>`;
   }
 
   function composerHtml() {
@@ -156,6 +206,9 @@
     const igOn = f.channelIds.some((id) => (chName(id) || {}).type === "INSTAGRAM");
     const prod = ps.products.find((p) => p.id === f.productId);
     const pages = ps.channels.filter((c) => f.channelIds.includes(c.id));
+    const problems = pages.map((c) => [c, postProblem(c, f)]).filter(([, p]) => p);
+    const collabOk = pages.some((c) => c.collab), fcOk = pages.some((c) => c.firstComment);
+    const groups = (window.DATA.platforms || []).filter((p) => p.post).map((p) => [p.type, ps.channels.filter((c) => c.type === p.type)]).filter(([, l]) => l.length);
     const bestChips = (ps.best.best || []).map((s) => {
       const now = new Date(); const d = new Date(now); d.setHours(s.hour, 0, 0, 0);
       let add = (s.day - now.getDay() + 7) % 7; if (add === 0 && d < now) add = 7; d.setDate(d.getDate() + add);
@@ -164,17 +217,31 @@
     return `<div class="panel-head"><div><span class="muted">${f.id ? (STATUS[f.status] || [f.status])[0] : "New post"}</span><h2>${f.id ? esc(firstLine(f.caption)) : "Write a post"}</h2></div><a class="btn btn--plain btn--sm" href="#/posts">Close</a></div>
       ${f.results && f.results.length ? `<ul class="results">${f.results.map((x) => { const c = chName(x.channelId); return `<li class="${x.ok ? "ok" : "bad"}">${x.ok ? icon("i-check", 14) : icon("i-alert", 14)}<strong>${esc(c ? c.name : "Removed page")}</strong>${x.ok ? (x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">View</a>` : `<span class="muted">posted</span>`) : `<span>${esc(x.error)}</span>`}</li>`; }).join("")}</ul>` : ""}
       <form class="block-form composer-form" id="post-form" novalidate>
-        <fieldset class="pages-pick" ${done ? "disabled" : ""}><legend class="field__label">Post to</legend>${ps.channels.map((c) => `<label class="check ${c.canPost ? "" : "is-off"}" title="${esc(c.note || (c.canPost ? "" : `${c.place} has no page to post on`))}"><input type="checkbox" name="ch" value="${c.id}" ${f.channelIds.includes(c.id) ? "checked" : ""} ${c.canPost ? "" : "disabled"}><span class="badge-ch ch-${c.type.toLowerCase()}">${PLACE_ICON[c.type] || "·"}</span>${esc(c.name)}</label>`).join("")}</fieldset>
+        <fieldset class="pages-pick pages-pick--grouped" ${done ? "disabled" : ""}><legend class="field__label">Post to <span class="muted">(${pages.length} selected)</span></legend>
+          ${groups.map(([t, list]) => { const ok = list.filter((c) => c.canPost); const all = ok.length && ok.every((c) => f.channelIds.includes(c.id)); return `<div class="pp-group"><div class="pp-group__head">${badge(t)}<span>${esc(platformOf(t).plural)}</span>${ok.length > 1 ? `<button class="linkish" type="button" data-allpl="${t}">${all ? "None" : "All"}</button>` : ""}</div>
+            <div class="pp-group__list">${list.map((c) => `<label class="check ${c.canPost ? "" : "is-off"}" title="${esc(c.note || (c.canPost ? "" : c.status !== "CONNECTED" ? "Disconnected: reconnect it in Channels" : `${c.place} has no page to post on`))}"><input type="checkbox" name="ch" value="${c.id}" ${f.channelIds.includes(c.id) ? "checked" : ""} ${c.canPost ? "" : "disabled"}>${esc(c.name)}</label>`).join("")}</div></div>`; }).join("")}
+          <a class="linkish pp-more" href="#/channels">Add more pages and accounts</a>
+        </fieldset>
+        ${done ? "" : `<fieldset class="groove fmt"><legend>Format</legend>${FORMATS.map(([k, l]) => `<input type="radio" name="fmt" id="fmt-${k}" value="${k}" ${f.format === k ? "checked" : ""}><label for="fmt-${k}">${l}</label>`).join("")}</fieldset>`}
         <div class="ai-box">
           <div class="two"><div class="field"><label for="pf-prod">About a product</label><select id="pf-prod" class="select" ${done ? "disabled" : ""}><option value="">None</option>${ps.products.filter((p) => p.active !== false).map((p) => `<option value="${p.id}" ${p.id === f.productId ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></div>
           <div class="field"><label for="pf-lang">Language</label><select id="pf-lang" class="select"><option value="bn">বাংলা</option><option value="bn-Latn">Banglish</option><option value="en">English</option></select></div></div>
           <div class="field"><label for="pf-brief">What's it about? <span class="muted">(for the AI)</span></label><div class="row-input"><input id="pf-brief" class="input" placeholder="Eid offer, 10% off all chargers till Friday"><select id="pf-tone" class="select" aria-label="Tone"><option value="friendly">Friendly</option><option value="offer">Offer</option><option value="premium">Premium</option><option value="short">Short</option></select><button class="btn btn--quiet btn--sm" type="button" data-ai ${done ? "disabled" : ""}>${icon("i-spark", 14)}Write</button></div></div>
           ${ps.options.length ? `<div class="ai-options">${ps.options.map((o, i) => `<button type="button" class="ai-option" data-opt="${i}">${esc(o)}</button>`).join("")}</div>` : ""}
         </div>
-        <div class="field"><label for="pf-cap">Caption</label><textarea id="pf-cap" class="textarea" rows="6" maxlength="5000" ${done ? "readonly" : ""} placeholder="Write the post, or let the AI draft it above">${esc(f.caption)}</textarea><span class="field__help fig" id="pf-count">${f.caption.length} characters${igOn && f.caption.length > 2200 ? " · Instagram allows 2,200" : ""}</span></div>
+        <div class="field"><label for="pf-cap">Caption</label><textarea id="pf-cap" class="textarea" rows="6" maxlength="5000" ${done ? "readonly" : ""} placeholder="Write the post, or let the AI draft it above">${esc(f.caption)}</textarea><span class="field__help fig" id="pf-count">${[...f.caption].length.toLocaleString("en-IN")} characters</span><span id="pf-limits">${limitsHtml(pages, f)}</span></div>
+        ${pages.length > 1 || f.custom ? `<label class="check check--block"><input type="checkbox" id="pf-custom" ${f.custom ? "checked" : ""} ${done ? "disabled" : ""}><span><strong>Change the caption for each page</strong><span class="muted">Empty boxes use the caption above.</span></span></label>` : ""}
+        ${f.custom ? `<div class="per-page">${pages.map((c) => `<div class="field"><label for="pc-${c.id}">${badge(c.type)} ${esc(c.name)}${c.maxChars && c.maxChars <= 5000 ? ` <span class="muted">(up to ${c.maxChars.toLocaleString("en-IN")})</span>` : ""}</label><textarea id="pc-${c.id}" class="textarea" rows="3" data-pc="${c.id}" ${done ? "readonly" : ""} placeholder="Same as the main caption">${esc((f.perChannel[c.id] || {}).caption || "")}</textarea></div>`).join("")}</div>` : ""}
         <div class="field"><label for="pf-media">Pictures</label><textarea id="pf-media" class="textarea fig" rows="2" ${done ? "readonly" : ""} placeholder="One https:// picture link per line">${esc(f.mediaUrls.join("\n"))}</textarea>
-          <span class="field__help">${igOn ? "Instagram needs at least one picture. " : ""}${prod && prod.images && prod.images.length ? `<button class="linkish" type="button" data-prodimg>Use the ${esc(prod.name)} pictures</button>` : "Up to 10."}</span>
+          <span class="field__help">${igOn && !f.videoUrl ? "Instagram needs a picture or a video. " : ""}${prod && prod.images && prod.images.length ? `<button class="linkish" type="button" data-prodimg>Use the ${esc(prod.name)} pictures</button>` : `Up to ${Math.min(10, ...pages.map((c) => c.maxImages || 10).filter((n) => n > 0), 10)}${pages.some((c) => c.maxImages && c.maxImages < 10) ? ` (${pages.filter((c) => c.maxImages && c.maxImages < 10).map((c) => `${esc(c.platform)} ${c.maxImages}`).filter((v, i, a) => a.indexOf(v) === i).join(", ")})` : ""}.`}</span>
           ${f.mediaUrls.length ? `<div class="thumbs">${f.mediaUrls.map((u) => `<img src="${esc(u)}" alt="">`).join("")}</div>` : ""}</div>
+        <div class="field"><label for="pf-video">Video link ${f.format === "reel" || pages.some((c) => c.needsVideo) ? "" : `<span class="muted">(optional)</span>`}</label><input id="pf-video" class="input fig" ${done ? "readonly" : ""} value="${esc(f.videoUrl)}" placeholder="https://… .mp4"><span class="field__help">A public .mp4 link. Reels, TikTok and YouTube Shorts need it.${pages.some((c) => !c.video) ? ` ${esc([...new Set(pages.filter((c) => !c.video).map((c) => c.platform))].join(", "))} get the link in the text instead.` : ""}</span></div>
+        ${problems.length ? `<div class="alert pp-warn" role="alert">${icon("i-alert", 16)}<div><strong>${problems.length === 1 ? "One page" : `${problems.length} pages`} will not take this ${f.format === "reel" ? "reel" : f.format}</strong><p>${problems.map(([c, p]) => `${esc(c.name)}: ${esc(p)}`).join(". ")}.</p></div></div>` : ""}
+        <details class="pp-extra" ${f.collaborators.length || f.mentions.length || f.firstComment ? "open" : ""}><summary>Collab, tags and first comment</summary>
+          <div class="field"><label for="pf-collab">Collab with <span class="muted">(Instagram, up to 3)</span></label><input id="pf-collab" class="input" ${done ? "readonly" : ""} value="${esc(f.collaborators.join(", "))}" placeholder="@partnershop, @influencer"><span class="field__help">${collabOk ? "They get an invite; when they accept, the post shows on both profiles." : "Pick an Instagram account to use collabs. On Facebook, tag the page below instead."}</span></div>
+          <div class="field"><label for="pf-mention">Tag pages or people</label><input id="pf-mention" class="input" ${done ? "readonly" : ""} value="${esc(f.mentions.join(", "))}" placeholder="@brandpage, @friend"><span class="field__help">Instagram tags them on the picture. Facebook, Telegram and TikTok add them to the caption.</span></div>
+          <div class="field"><label for="pf-fc">First comment</label><textarea id="pf-fc" class="textarea" rows="2" ${done ? "readonly" : ""} placeholder="e.g. Order: inbox us or call 01XXXXXXXXX">${esc(f.firstComment)}</textarea><span class="field__help">${fcOk ? `Posted under the post right after it goes up (${esc([...new Set(pages.filter((c) => c.firstComment).map((c) => c.platform))].join(", "))}).` : `Only ${esc((window.DATA.platforms || []).filter((p) => p.post && p.post.firstComment).map((p) => p.label).join(", "))}.`}</span></div>
+        </details>
         <div class="field"><label for="pf-link">Link <span class="muted">(optional)</span></label><input id="pf-link" class="input" ${done ? "readonly" : ""} value="${esc(f.link)}" placeholder="https://your-shop/p/GAN-65"></div>
         ${done ? "" : `<fieldset class="groove when"><legend>When</legend>
           ${[["now", "Post now"], ["schedule", "Schedule"], ["draft", "Save draft"]].map(([k, l]) => `<input type="radio" name="when" id="w-${k}" value="${k}" ${f.action === k ? "checked" : ""}><label for="w-${k}">${l}</label>`).join("")}</fieldset>
@@ -182,7 +249,9 @@
         <div class="preview-card" aria-label="Preview">
           <div class="preview-card__head"><span class="avatar avatar--sm">${esc((pages[0] ? pages[0].name : "S").slice(0, 1))}</span><div><strong>${esc(pages[0] ? pages[0].name : "Your page")}</strong><span class="muted">${f.action === "schedule" ? dateOf(f.scheduledAt) : "Just now"} · 🌐</span></div></div>
           <p id="pv-text">${esc(f.caption || "Your caption shows here.").replace(/\n/g, "<br>")}</p>
-          ${f.mediaUrls.length ? `<div class="preview-card__media n${Math.min(f.mediaUrls.length, 4)}">${f.mediaUrls.slice(0, 4).map((u) => `<img src="${esc(u)}" alt="">`).join("")}</div>` : ""}
+          ${f.mediaUrls.length ? `<div class="preview-card__media n${Math.min(f.mediaUrls.length, 4)}">${f.mediaUrls.slice(0, 4).map((u) => `<img src="${esc(u)}" alt="">`).join("")}</div>` : f.videoUrl ? `<div class="preview-card__video">${icon("i-play", 22)}<span>${f.format === "reel" ? "Reel" : "Video"}</span></div>` : ""}
+          ${f.collaborators.length || f.mentions.length ? `<p class="muted preview-card__tags">${f.collaborators.length ? `With ${esc(f.collaborators.join(", "))}` : ""}${f.collaborators.length && f.mentions.length ? " · " : ""}${f.mentions.length ? `Tagged ${esc(f.mentions.join(", "))}` : ""}</p>` : ""}
+          ${f.firstComment ? `<p class="preview-card__fc"><strong>${esc(pages[0] ? pages[0].name : "Your page")}</strong> ${esc(f.firstComment)}</p>` : ""}
         </div>
         <div class="page__actions">
           ${done ? `<button class="btn btn--sm" type="button" data-dup>${icon("i-copy", 14)}Post again</button>` : `<button class="btn btn--sm" type="submit" data-go>${f.action === "now" ? "Publish now" : f.action === "schedule" ? "Schedule" : "Save draft"}</button>`}
@@ -201,6 +270,13 @@
     f.link = $("#pf-link").value.trim();
     f.productId = $("#pf-prod").value;
     const w = $('input[name="when"]:checked'); if (w) f.action = w.value;
+    const fm = $('input[name="fmt"]:checked'); if (fm) f.format = fm.value;
+    f.videoUrl = $("#pf-video").value.trim();
+    f.collaborators = handles($("#pf-collab").value).slice(0, 3);
+    f.mentions = handles($("#pf-mention").value).slice(0, 20);
+    f.firstComment = $("#pf-fc").value.trim();
+    if ($("#pf-custom")) f.custom = $("#pf-custom").checked;
+    $$("[data-pc]").forEach((t) => { f.perChannel[t.dataset.pc] = { caption: t.value }; });
     if ($("#pf-at")) f.scheduledAt = $("#pf-at").value;
   }
 
@@ -212,12 +288,24 @@
     }));
     const form = $("#post-form"); if (!form) return;
     const f = ps.form;
-    const redraw = () => { readForm(); drawPosts(); };
+    const redraw = () => { if (drawing) return; readForm(); drawPosts(); };
     $$('input[name="ch"]').forEach((x) => x.addEventListener("change", redraw));
     $$('input[name="when"]').forEach((x) => x.addEventListener("change", redraw));
+    $$('input[name="fmt"]').forEach((x) => x.addEventListener("change", redraw));
+    ["#pf-video", "#pf-collab", "#pf-mention", "#pf-fc"].forEach((sel) => $(sel)?.addEventListener("change", redraw));
+    $("#pf-custom")?.addEventListener("change", redraw);
+    $$("[data-allpl]").forEach((b) => b.addEventListener("click", () => {
+      readForm();
+      const ids = ps.channels.filter((c) => c.type === b.dataset.allpl && c.canPost).map((c) => c.id);
+      const all = ids.every((id) => f.channelIds.includes(id));
+      f.channelIds = all ? f.channelIds.filter((id) => !ids.includes(id)) : [...new Set([...f.channelIds, ...ids])];
+      drawPosts();
+    }));
     $("#pf-prod").addEventListener("change", redraw);
     $("#pf-media").addEventListener("change", redraw);
-    $("#pf-cap").addEventListener("input", (e) => { f.caption = e.target.value; $("#pf-count").textContent = `${f.caption.length} characters`; $("#pv-text").innerHTML = esc(f.caption || "Your caption shows here.").replace(/\n/g, "<br>"); });
+    const pickedPages = () => ps.channels.filter((c) => f.channelIds.includes(c.id));
+    $("#pf-cap").addEventListener("input", (e) => { f.caption = e.target.value; $("#pf-count").textContent = `${[...f.caption].length.toLocaleString("en-IN")} characters`; $("#pf-limits").innerHTML = limitsHtml(pickedPages(), f); $("#pv-text").innerHTML = esc(f.caption || "Your caption shows here.").replace(/\n/g, "<br>"); });
+    $$("[data-pc]").forEach((t) => t.addEventListener("input", () => { f.perChannel[t.dataset.pc] = { caption: t.value }; $("#pf-limits").innerHTML = limitsHtml(pickedPages(), f); }));
     $$("[data-when]").forEach((b) => b.addEventListener("click", () => { $("#pf-at").value = b.dataset.when; }));
     $("[data-prodimg]")?.addEventListener("click", () => { readForm(); const p = ps.products.find((x) => x.id === f.productId); f.mediaUrls = [...new Set([...f.mediaUrls, ...(p.images || [])])].slice(0, 10); drawPosts(); });
     $$("[data-opt]").forEach((b) => b.addEventListener("click", () => { readForm(); f.caption = ps.options[+b.dataset.opt]; ps.options = []; drawPosts(); }));
@@ -235,8 +323,12 @@
     });
     form.addEventListener("submit", async (e) => {
       e.preventDefault(); readForm();
-      const btn = $("[data-go]"); btn.disabled = true; btn.setAttribute("aria-busy", "true");
-      const body = { caption: f.caption, mediaUrls: f.mediaUrls, link: f.link || null, channelIds: f.channelIds, productId: f.productId || null, action: f.action, scheduledAt: f.action === "schedule" && f.scheduledAt ? new Date(f.scheduledAt).toISOString() : null };
+      const btn = form.querySelector("[data-go]"); btn.disabled = true; btn.setAttribute("aria-busy", "true");
+      // Only pages still selected keep their own caption; with "change for each page" off, none do.
+      const perChannel = f.custom ? Object.fromEntries(f.channelIds.filter((id) => (f.perChannel[id] || {}).caption?.trim()).map((id) => [id, { caption: f.perChannel[id].caption.trim() }])) : {};
+      const bad = ps.channels.filter((c) => f.channelIds.includes(c.id)).map((c) => postProblem(c, f)).filter(Boolean);
+      if (bad.length && f.action !== "draft") { btn.disabled = false; btn.removeAttribute("aria-busy"); toast(`Fix this first: ${bad[0]}.`); return; }
+      const body = { caption: f.caption, mediaUrls: f.mediaUrls, link: f.link || null, channelIds: f.channelIds, productId: f.productId || null, action: f.action, scheduledAt: f.action === "schedule" && f.scheduledAt ? new Date(f.scheduledAt).toISOString() : null, format: f.format, videoUrl: f.videoUrl || null, perChannel, collaborators: f.collaborators, mentions: f.mentions, firstComment: f.firstComment || null };
       try {
         const saved = f.id ? await API.patch(`/posts/scheduled/${f.id}`, body) : await API.post("/posts/scheduled", body);
         ps.options = [];
@@ -275,7 +367,8 @@
     notify: { label: "Notify the team", text: "optional", for: ["message", "new_conversation", "outside_hours", "comment", "order_status"] },
   };
   const STATUS_LABEL = { PENDING: "Received", CONFIRMED: "Confirmed", PICKUP_BOOKED: "Booked with courier", IN_TRANSIT: "On the way", DELIVERED: "Delivered", RETURNED: "Returned", CANCELLED: "Cancelled" };
-  const CH_LABEL = { MESSENGER: "Messenger", INSTAGRAM: "Instagram", WHATSAPP: "WhatsApp", TELEGRAM: "Telegram", WEB: "Website chat" };
+  // Rules run on chats and comments: the platforms that have them, from the backend's list.
+  const chLabels = (trigger) => (window.DATA.platforms || []).filter((p) => (trigger === "comment" ? p.comments : p.chat)).map((p) => [p.type, p.type === "MESSENGER" ? "Messenger" : p.label]);
   const au = { rules: [], meta: null, runs: [], edit: null, test: null, testInput: { trigger: "message", text: "dam koto?", status: "PICKUP_BOOKED", isNew: false } };
 
   SCREENS.automation = async (r) => {
@@ -346,7 +439,7 @@
           ${r.trigger === "order_status" ? `<div class="field"><span class="field__label">Order becomes</span><div class="checks-row">${au.meta.statuses.map((s) => `<label class="check"><input type="checkbox" name="st" value="${s}" ${(c.statuses || []).includes(s) ? "checked" : ""}>${STATUS_LABEL[s]}</label>`).join("")}</div></div>` : ""}
           ${r.trigger === "outside_hours" ? `<div class="field"><span class="field__label">Open on</span><div class="checks-row">${[6, 0, 1, 2, 3, 4, 5].map((d) => `<label class="check"><input type="checkbox" name="day" value="${d}" ${(c.days || [0, 1, 2, 3, 4, 5, 6]).includes(d) ? "checked" : ""}>${DAYS[d]}</label>`).join("")}</div></div>
             <div class="three"><div class="field"><label for="ru-from">Opens</label><input id="ru-from" class="input" type="time" value="${esc(c.from || "10:00")}"></div><div class="field"><label for="ru-to">Closes</label><input id="ru-to" class="input" type="time" value="${esc(c.to || "22:00")}"></div><div class="field"><label for="ru-cool">Repeat after (h)</label><input id="ru-cool" class="input fig" type="number" min="1" max="72" value="${esc(c.cooldownHours ?? 12)}"></div></div>` : ""}
-          ${r.trigger !== "order_status" ? `<div class="field"><span class="field__label">On</span><div class="checks-row">${Object.entries(CH_LABEL).filter(([k]) => r.trigger !== "comment" || ["MESSENGER", "INSTAGRAM"].includes(k)).map(([k, l]) => `<label class="check"><input type="checkbox" name="chan" value="${k}" ${r.channels.includes(k) ? "checked" : ""}>${l}</label>`).join("")}</div><span class="field__help">Tick none for every channel.</span></div>` : ""}
+          ${r.trigger !== "order_status" ? `<div class="field"><span class="field__label">On</span><div class="checks-row">${chLabels(r.trigger).map(([k, l]) => `<label class="check"><input type="checkbox" name="chan" value="${k}" ${r.channels.includes(k) ? "checked" : ""}>${l}</label>`).join("")}</div><span class="field__help">Tick none for every channel.</span></div>` : ""}
         </div></div>
         ${kw ? `<div class="step"><span class="step__n">2</span><div class="step__body"><h3>If it ${r.trigger === "comment" ? "says" : "says"}</h3>
           <div class="field"><label for="ru-kw">Words or phrases</label><input id="ru-kw" class="input" value="${esc(r.keywords.join(", "))}" placeholder="price, dam, koto, দাম"><span class="field__help">Separate with commas. Bangla, Banglish and English all work. Empty = ${r.trigger === "comment" ? "every comment" : "every message"}.</span></div>

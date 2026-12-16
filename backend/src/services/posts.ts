@@ -2,17 +2,21 @@ import { prisma } from "../lib/prisma.ts";
 import { emitToWorkspace } from "../lib/realtime.ts";
 import { notify } from "../lib/notify.ts";
 import { env } from "../config/env.ts";
-import { adapterFor } from "../channels/index.ts";
+import { POST_RULES, adapterFor, postProblem } from "../channels/index.ts";
+import { PLATFORMS } from "../channels/platforms.ts";
 import type { Channel, ScheduledPost } from "../generated/prisma/client.ts";
 
 /** Channel types that can publish a post on their page / account / channel. */
-export const POSTABLE = ["MESSENGER", "INSTAGRAM", "TELEGRAM"] as const;
-export const canPost = (c: Pick<Channel, "type" | "status">) => (POSTABLE as readonly string[]).includes(c.type) && c.status !== "DISCONNECTED";
-export const PLACE: Record<string, string> = { MESSENGER: "Facebook page", INSTAGRAM: "Instagram", TELEGRAM: "Telegram channel", WHATSAPP: "WhatsApp", WEB: "Website" };
+export const POSTABLE = Object.keys(POST_RULES);
+export const canPost = (c: Pick<Channel, "type" | "status">) => POSTABLE.includes(c.type) && c.status !== "DISCONNECTED";
+export const PLACE: Record<string, string> = Object.fromEntries(PLATFORMS.map((p) => [p.type, p.type === "TELEGRAM" ? "Telegram channel" : p.account]));
+export type PerChannel = Record<string, { caption?: string }>;
 
 export interface PostResult {
   channelId: string;
   ok: boolean;
+  /** The first comment went up under the post. */
+  firstComment?: boolean;
   postId?: string;
   externalId?: string;
   url?: string;
@@ -26,6 +30,12 @@ export const serializeScheduled = (p: ScheduledPost) => ({
   link: p.link,
   channelIds: p.channelIds,
   productId: p.productId,
+  format: p.format,
+  videoUrl: p.videoUrl,
+  perChannel: (p.perChannel as PerChannel) ?? {},
+  collaborators: p.collaborators,
+  mentions: p.mentions,
+  firstComment: p.firstComment,
   status: p.status,
   scheduledAt: p.scheduledAt,
   publishedAt: p.publishedAt,
@@ -61,14 +71,24 @@ export async function publishScheduledPost(id: string) {
       if (!canPost(channel)) throw new Error(`${PLACE[channel.type] ?? channel.type} cannot publish posts`);
       const adapter = adapterFor(channel);
       if (!adapter.publishPost) throw new Error(`${PLACE[channel.type] ?? channel.type} cannot publish posts`);
-      const res = await adapter.publishPost(channel, { caption: post.caption, mediaUrls: post.mediaUrls, link: post.link });
+      const format = (["post", "reel", "story"].includes(post.format) ? post.format : "post") as "post" | "reel" | "story";
+      const caption = ((post.perChannel as PerChannel)?.[channel.id]?.caption ?? "").trim() || post.caption;
+      const out = { caption, mediaUrls: post.mediaUrls, link: post.link, format, videoUrl: post.videoUrl, collaborators: post.collaborators, mentions: post.mentions };
+      const problem = postProblem(channel.type, out, (channel.settings as Record<string, unknown>) ?? {});
+      if (problem) throw new Error(problem);
+      const res = await adapter.publishPost(channel, out);
       const engagement = env.CHANNELS_LIVE ? {} : demoEngagement(res.externalId);
       const row = await prisma.post.upsert({
         where: { channelId_externalId: { channelId: channel.id, externalId: res.externalId } },
-        create: { workspaceId: post.workspaceId, channelId: channel.id, externalId: res.externalId, title, caption: post.caption, mediaUrl: post.mediaUrls[0] ?? null, url: res.url ?? null, scheduledPostId: post.id, ...engagement },
+        create: { workspaceId: post.workspaceId, channelId: channel.id, externalId: res.externalId, title, caption, mediaUrl: post.mediaUrls[0] ?? null, url: res.url ?? null, scheduledPostId: post.id, ...engagement },
         update: { scheduledPostId: post.id },
       });
-      results.push({ channelId: channel.id, ok: true, postId: row.id, externalId: res.externalId, url: res.url });
+      // The first comment (price, link, hashtags) goes up right after; a failure here does not undo the post.
+      let firstComment: boolean | undefined;
+      if (post.firstComment?.trim() && format !== "story" && POST_RULES[channel.type]?.firstComment && adapter.commentOnPost) {
+        firstComment = await adapter.commentOnPost(channel, res.externalId, post.firstComment.trim()).then(() => true, (e) => (console.warn("[posts] first comment failed", e?.message ?? e), false));
+      }
+      results.push({ channelId: channel.id, ok: true, postId: row.id, externalId: res.externalId, url: res.url, firstComment });
     } catch (err: any) {
       results.push({ channelId: channel.id, ok: false, error: String(err?.message ?? err).slice(0, 300) });
     }

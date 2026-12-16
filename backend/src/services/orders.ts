@@ -7,8 +7,14 @@ import { getProvider, runnerFor, servesCountry } from "../couriers/index.ts";
 import { formatTaka } from "../lib/money.ts";
 import type { ActorType, ChannelType, OrderSource, OrderStatus, PaymentMode, PaymentStatus } from "../generated/prisma/enums.ts";
 import { Prisma } from "../generated/prisma/client.ts";
+import { orderVia } from "./orderLinks.ts";
 
-export const orderInclude = { items: true, events: { orderBy: { createdAt: "asc" } }, payments: { orderBy: { createdAt: "asc" } } } satisfies Prisma.OrderInclude;
+export const orderInclude = {
+  items: true,
+  events: { orderBy: { createdAt: "asc" } },
+  payments: { orderBy: { createdAt: "asc" } },
+  links: { include: { conversation: { select: { id: true, channel: { select: { type: true, name: true } }, contact: { select: { name: true } } } } }, orderBy: { createdAt: "asc" } },
+} satisfies Prisma.OrderInclude;
 export type OrderFull = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
 
 /** Pick the delivery zone whose keywords appear in the address, else the default zone. */
@@ -44,6 +50,8 @@ export interface CreateOrderInput {
   customerCountry?: string | null;
   /** First line of the order timeline. */
   eventNote?: string;
+  /** How it came in when the source does not say: chat, comment, phone, manual. */
+  origin?: string | null;
 }
 
 type Tx = Prisma.TransactionClient;
@@ -123,6 +131,7 @@ export async function createOrder(input: CreateOrderInput): Promise<OrderFull> {
         contactId: input.contactId,
         conversationId: conv?.id,
         channelType: conv?.channel.type ?? input.channelType ?? null,
+        origin: input.origin ?? (input.source === "POS" ? "pos" : input.source === "STOREFRONT" ? "website" : conv || input.channelType ? "chat" : "manual"),
         status,
         source: input.source ?? "ONLINE",
         paymentMode: input.paymentMode ?? "COD",
@@ -143,6 +152,7 @@ export async function createOrder(input: CreateOrderInput): Promise<OrderFull> {
         note: input.note,
         items: { create: lines },
         events: { create: { status, actorType: input.actorType, actorId: input.actorId ?? null, note: input.eventNote ?? "Order placed" } },
+        ...(conv ? { links: { create: { workspaceId: input.workspaceId, conversationId: conv.id, reason: "placed", linkedById: input.actorId ?? null, linkedByType: input.actorType } } } : {}),
       },
       include: orderInclude,
     });
@@ -281,6 +291,16 @@ const courierName = (key: string | null) => {
   }
 };
 
+/** Profit on one order: what the items sold for, less what they cost, plus delivery collected, less the courier's fee. */
+export function orderProfit(o: Pick<OrderFull, "items" | "subtotalPaisa" | "discountPaisa" | "deliveryChargePaisa" | "courierFeePaisa" | "status">) {
+  const cogs = o.items.reduce((n, i) => n + i.quantity * i.unitCostPaisa, 0);
+  const revenue = o.subtotalPaisa - o.discountPaisa;
+  const lost = o.status === "RETURNED" || o.status === "CANCELLED";
+  // A returned parcel earns nothing and still costs the courier fee; a cancelled one costs nothing.
+  const profit = lost ? -(o.status === "RETURNED" ? o.courierFeePaisa : 0) : revenue - cogs + o.deliveryChargePaisa - o.courierFeePaisa;
+  return { cogsPaisa: cogs, profitPaisa: profit, marginPct: !lost && revenue ? Math.round(((revenue - cogs) / revenue) * 1000) / 10 : null, costKnown: o.items.every((i) => i.unitCostPaisa > 0) };
+}
+
 export function serializeOrder(o: OrderFull) {
   return {
     id: o.id,
@@ -315,5 +335,8 @@ export function serializeOrder(o: OrderFull) {
     note: o.note,
     timeline: o.events.map((e) => ({ status: e.status, note: e.note, by: e.actorType, at: e.createdAt })),
     createdAt: o.createdAt,
+    via: orderVia(o),
+    links: o.links.map((l) => ({ conversationId: l.conversationId, reason: l.reason, channel: l.conversation.channel.type, page: l.conversation.channel.name, name: l.conversation.contact.name, at: l.createdAt })),
+    ...orderProfit(o),
   };
 }

@@ -41,6 +41,8 @@ export interface ChannelAdapter {
   deleteComment?(channel: Channel, commentExternalId: string): Promise<void>;
   /** Publish a post on the page / account / channel itself (the Posts planner). */
   publishPost?(channel: Channel, post: OutboundPost): Promise<PublishResult>;
+  /** A comment from the page on its own post: the "first comment" with the price or link. */
+  commentOnPost?(channel: Channel, postExternalId: string, text: string): Promise<SendResult>;
 }
 
 export interface OutboundPost {
@@ -48,6 +50,14 @@ export interface OutboundPost {
   /** Public https image links. */
   mediaUrls: string[];
   link?: string | null;
+  /** post (default), reel or story. */
+  format?: "post" | "reel" | "story";
+  /** Public https video link, for reels, TikTok and YouTube. */
+  videoUrl?: string | null;
+  /** Instagram collab invites (usernames). On other platforms they are mentioned in the caption. */
+  collaborators?: string[];
+  /** Pages and people tagged in the post. */
+  mentions?: string[];
 }
 export interface PublishResult {
   externalId: string;

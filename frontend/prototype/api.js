@@ -32,13 +32,22 @@
     return data;
   }
   const get = (p) => call("GET", p);
+  /** multipart/form-data upload (knowledge files, media). */
+  async function upload(path, file, field = "file") {
+    const fd = new FormData(); fd.append(field, file);
+    const res = await fetch(API_URL + path, { method: "POST", headers: { authorization: `Bearer ${store.token}`, "x-workspace-id": store.ws || "" }, credentials: "include", body: fd });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || `Upload failed (${res.status})`);
+    return data;
+  }
   const post = (p, b = {}) => call("POST", p, b);
   const patch = (p, b) => call("PATCH", p, b);
   const put = (p, b) => call("PUT", p, b);
   const del = (p) => call("DELETE", p);
 
   // ---------- mapping API -> prototype shape ----------
-  const CH = { MESSENGER: "messenger", INSTAGRAM: "instagram", WHATSAPP: "whatsapp", TELEGRAM: "telegram", WEB: "web" };
+  // Channel keys come from the backend's platform list (GET /channels/platforms): MESSENGER -> "messenger".
+  const chKey = (type) => (type ? String(type).toLowerCase() : undefined);
   const STATUS = { PENDING: "Pending", CONFIRMED: "Confirmed", PICKUP_BOOKED: "Pickup booked", IN_TRANSIT: "In transit", DELIVERED: "Delivered", RETURNED: "Returned", CANCELLED: "Cancelled" };
   const STATUS_BACK = Object.fromEntries(Object.entries(STATUS).map(([k, v]) => [v, k]));
   const PAY = { COD: "Cash on delivery", BKASH: "bKash", NAGAD: "Nagad", CARD: "Card" };
@@ -58,24 +67,35 @@
   const when = (d) => { const n = dayName(d); return n === "Today" ? `Today, ${hhmm(d)}` : n; };
   const initials = (n) => n.split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 
-  // Sample customer lines for the "Simulate a message" button, keyed by contact name.
-  const SIM = {
-    "Rafiqul Islam": "একটা টাইপ-সি ক্যাবলও সাথে দিতে পারবেন?",
-    "Nusrat Jahan": "Ok, white earbuds ta nibo",
-    "Tanvir Ahmed": "Tracking link ta diben?",
-    "Website visitor 4821": "How long is the warranty on the earbuds?",
-    "Farzana Akter": "আরেকটা কিনতে চাই আমার ভাইয়ের জন্য",
-  };
+  /**
+   * A sample customer line for "Simulate a customer", written from the shop's own data: the product the chat talks
+   * about (or the first one in stock), in the language the customer wrote in last.
+   */
+  function simLine(conv, products) {
+    const lastIn = [...conv.messages].reverse().find((m) => m.from === "customer");
+    const lang = (lastIn && lastIn.lang) || (/[\u0980-\u09FF]/.test((lastIn && lastIn.text) || "") ? "bn" : "bn-Latn");
+    const said = conv.messages.map((m) => (m.text || "").toLowerCase()).join(" ");
+    const inStock = products.filter((p) => p.stock > 0);
+    const p = inStock.find((x) => said.includes(x.name.toLowerCase().split(/[ ,]/)[0])) || inStock[0] || products[0];
+    const name = p ? p.name.split(",")[0] : "";
+    if (!name) return { lang, text: lang === "en" ? "Hi, are you open today?" : "Ache?" };
+    const asks = conv.label === "ORDER"
+      ? { bn: `আমার ${name} অর্ডারটা কবে পাব?`, "bn-Latn": `Amar ${name} order ta kobe pabo?`, en: `When will my ${name} order arrive?` }
+      : { bn: `${name} এর দাম কত? ঢাকার বাইরে ডেলিভারি কত দিন লাগবে?`, "bn-Latn": `${name} ta ache? dam koto, delivery koto din?`, en: `Is the ${name} in stock? How long does delivery take?` };
+    return { lang, text: asks[lang] || asks["bn-Latn"] };
+  }
 
   function mapOrder(o, team) {
     return {
-      id: String(o.number), _id: o.id, customer: o.customerName, channel: CH[o.channel] || "web",
+      id: String(o.number), _id: o.id, customer: o.customerName, channel: chKey(o.channel) || "web",
       items: o.items.map((i) => [i.name, i.quantity, taka(i.unitPricePaisa)]), delivery: taka(o.deliveryChargePaisa),
       payment: PAY[o.paymentMode] || o.paymentMode, status: STATUS[o.status] || o.status,
       courier: o.courierName || (o.courier ? o.courier[0].toUpperCase() + o.courier.slice(1) : "Not booked"), tracking: o.trackingCode || "",
       created: when(o.createdAt), by: o.createdBy === "AI" ? "AI" : team[o.createdById] || "Team", address: o.address,
       conversationId: o.conversationId, timeline: o.timeline,
       paymentStatus: o.paymentStatus, due: taka(o.duePaisa ?? 0), source: o.source || "ONLINE", phone: o.phone,
+      via: o.via || "manual", links: o.links || [], profit: taka(o.profitPaisa ?? 0), margin: o.marginPct, costKnown: o.costKnown, contactId: o.contactId,
+      courierFee: taka(o.courierFeePaisa ?? 0), discount: taka(o.discountPaisa ?? 0), statusKey: o.status, createdAt: o.createdAt,
     };
   }
 
@@ -86,7 +106,7 @@
       if (m.draft) continue;
       const day = dayName(m.createdAt);
       if (day !== lastDay) { out.push({ day }); lastDay = day; }
-      if (m.type === "ORDER_CARD" && m.order) { out.push({ order: String(m.order.number) }); continue; }
+      if (m.type === "ORDER_CARD" && m.order) { out.push({ order: String(m.order.number), linkReason: m.meta && m.meta.linkReason, time: hhmm(m.createdAt) }); continue; }
       const ad = m.meta && m.meta.referral && m.meta.referral.adTitle;
       out.push({
         from: m.from, lang: m.lang || undefined, text: m.text || `[${m.type.toLowerCase()}]`, time: hhmm(m.createdAt),
@@ -98,19 +118,20 @@
   }
 
   async function load() {
-    const [me, ws, members, convList, orders, comments, leads, dash, products, zones, knowledge, ai, channels] = await Promise.all([
+    const [me, ws, members, convList, orders, comments, leads, dash, products, zones, knowledge, ai, channels, platforms] = await Promise.all([
       get("/auth/me"), get("/workspace"), get("/workspace/members"), get("/conversations?limit=50"), get("/orders?limit=100"),
       get("/comments?limit=50"), get("/leads"), get("/dashboard?period=7d"), get("/products"), get("/delivery-zones"),
-      get("/ai/knowledge"), get("/ai/settings"), get("/channels"),
+      get("/ai/knowledge"), get("/ai/settings"), get("/channels"), get("/channels/platforms"),
     ]);
+    const tagDefs = await get("/tags").catch(() => []);
     const team = Object.fromEntries(members.members.map((m) => [m.userId, m.name]));
     const details = await Promise.all(convList.items.map(async (c) => [await get(`/conversations/${c.id}`), await get(`/conversations/${c.id}/messages?limit=50`)]));
     const allOrders = orders.items.map((o) => mapOrder(o, team));
 
     const conversations = details.map(([c, msgs]) => ({
-      id: c.id, name: c.name, initials: c.initials, channel: CH[c.channel], page: c.page, tag: LABEL[c.label], unread: c.unread,
+      id: c.id, name: c.name, initials: c.initials, channel: chKey(c.channel), page: c.page, tag: LABEL[c.label], unread: c.unread,
       awaiting: c.awaiting, ai: c.ai, time: shortTime(c.lastMessageAt), window: c.window ? c.window.label : null,
-      assigneeId: c.assigneeId, contactId: c.contact.id,
+      assigneeId: c.assigneeId, contactId: c.contact.id, label: c.label, tags: c.tags || [], channelId: c.channelId, channelType: c.channel,
       contact: {
         phone: c.contact.phone || "Not shared yet", source: c.contact.source || "", firstContact: when(c.contact.firstContactAt),
         messages: c.contact.messages, orders: c.contact.orders, ltv: taka(c.contact.lifetimePaisa), address: c.contact.address || "",
@@ -123,8 +144,9 @@
     conversations.forEach((c) => c.messages.forEach((m) => m.order && !allOrders.some((o) => o.id === m.order) && missing.add(m.order)));
     for (const n of missing) allOrders.push(mapOrder(await get(`/orders/${n}`), team));
 
+    const productList = products.map((p) => ({ name: p.name, stock: p.stock }));
     const simulated = { fallback: { lang: "bn-Latn", text: "Ache?" } };
-    conversations.forEach((c) => { if (SIM[c.name]) simulated[c.id] = { text: SIM[c.name] }; });
+    conversations.forEach((c) => { simulated[c.id] = simLine(c, productList); });
 
     const zoneSorted = zones.slice().sort((a, b) => a.chargePaisa - b.chargePaisa);
     return {
@@ -134,23 +156,26 @@
       teamMembers: members.members.map((m) => ({ id: m.userId, name: m.name })),
       credits: ws.credits,
       badges: ws.badges,
-      needsReconnect: channels.filter((c) => c.status === "NEEDS_RECONNECT").map((c) => c.type),
-      channels: {
-        messenger: { label: "Messenger", icon: "ch-messenger" }, instagram: { label: "Instagram", icon: "ch-instagram" },
-        whatsapp: { label: "WhatsApp", icon: "ch-whatsapp" }, telegram: { label: "Telegram", icon: "ch-telegram" }, web: { label: "Website chat", icon: "ch-web" },
-      },
+      needsReconnect: channels.filter((c) => c.status === "NEEDS_RECONNECT").map((c) => ({ id: c.id, type: c.type, name: c.name })),
+      // Every platform the backend can connect: label, icon, colour, what it can do.
+      platforms: platforms.platforms,
+      platformsLive: platforms.live,
+      notPossible: platforms.notPossible,
+      channels: Object.fromEntries(platforms.platforms.map((p) => [chKey(p.type), { label: p.type === "MESSENGER" ? "Messenger" : p.label, icon: p.icon, color: p.color, short: p.short, type: p.type, account: p.account }])),
+      channelList: channels.map((c) => ({ id: c.id, type: c.type, key: chKey(c.type), name: c.name, status: c.status })),
+      tagDefs,
       products: products.map((p) => ({ sku: p.sku, name: p.name, price: taka(p.pricePaisa), stock: p.stock, _id: p.id })),
       delivery: { inside: zoneSorted[0] ? taka(zoneSorted[0].chargePaisa) : 0, outside: zoneSorted[1] ? taka(zoneSorted[1].chargePaisa) : 0 },
       conversations,
       orders: allOrders,
       posts: comments.posts.map((p) => ({
-        id: p.id, channel: CH[p.channel], title: p.title, initials: p.initials, time: when(p.postedAt),
+        id: p.id, channel: chKey(p.channel), title: p.title, initials: p.initials, time: when(p.postedAt),
         comments: p.comments.map((k) => ({ id: k.id, name: k.name, lang: k.lang || "en", text: k.text, category: k.category || "Other", reply: k.reply || "", state: { REPLIED: "replied", HIDDEN: "hidden", REVIEW: "review", NEW: "review" }[k.state] || "review", time: shortTime(k.createdAt) })),
       })),
-      leads: leads.stages.flatMap((s) => s.items.map((l) => ({ _id: l.id, name: l.name, channel: CH[l.channel] || "web", source: l.source || "", stage: STAGE[l.stage], owner: l.owner === "AI" ? "AI" : l.owner.split(" ")[0], note: l.note || "" }))),
-      week: dash.series.map((d) => [d.weekday, d.ai, d.human]),
+      leads: leads.stages.flatMap((s) => s.items.map((l) => ({ _id: l.id, name: l.name, channel: chKey(l.channel) || "web", source: l.source || "", stage: STAGE[l.stage], owner: l.owner === "AI" ? "AI" : l.owner.split(" ")[0], note: l.note || "" }))),
+      week: dash.series.map((d) => [d.weekday, d.ai, d.human, d.day]),
       dashboard: dash,
-      knowledge: knowledge.map((k) => ({ title: k.title, type: { CATALOG: "Live from Store", TEXT: "Text", FILE: "File", WEBSITE: "Website" }[k.type], status: { SYNCED: "Synced", INDEXED: "Indexed", INDEXING: "Indexing", PENDING: "Indexing", FAILED: "Failed" }[k.status], updated: k.updatedAt ? dayName(k.updatedAt) : "Live" })),
+      knowledge: knowledge.map((k) => ({ id: k.id, detail: k.detail || k.url || "", error: k.error || "", title: k.title, type: { CATALOG: "Live from Store", TEXT: "Text", FILE: "File", WEBSITE: "Website" }[k.type], status: { SYNCED: "Synced", INDEXED: "Indexed", INDEXING: "Indexing", PENDING: "Indexing", FAILED: "Failed" }[k.status], updated: k.updatedAt ? dayName(k.updatedAt) : "Live" })),
       aiSettings: ai,
       simulated,
     };
@@ -198,6 +223,8 @@
     const meter = document.querySelector(".credits .meter");
     if (meter) { meter.setAttribute("aria-valuenow", D.credits.used); meter.setAttribute("aria-valuemax", D.credits.limit); meter.querySelector("span").style.setProperty("--v", Math.min(1, D.credits.used / Math.max(1, D.credits.limit))); }
     set(".dot-count", D.badges.notifications);
+    const bell = document.querySelector(".dot-count")?.closest("button");
+    if (bell) bell.setAttribute("aria-label", `Notifications, ${D.badges.notifications} unread`);
     const av = document.querySelector(".topbar__end .avatar");
     if (av) { av.textContent = D.me.initials; av.setAttribute("aria-label", `Your account, ${D.me.name}`); }
   }
@@ -207,7 +234,15 @@
   async function refresh() {
     if (refreshing) return refreshing;
     refreshing = (async () => {
-      const fresh = await load();
+      let fresh;
+      try { fresh = await load(); }
+      catch (err) {
+        // Too many requests: wait as long as the server asks, then try once more. Other errors keep the old data.
+        const secs = /retry in (\d+)/i.exec(err.message || "");
+        if (!secs) { console.warn("Refresh failed:", err.message); return; }
+        await new Promise((r) => setTimeout(r, (Number(secs[1]) + 1) * 1000));
+        try { fresh = await load(); } catch (e2) { console.warn("Refresh failed:", e2.message); return; }
+      }
       Object.keys(window.DATA).forEach((k) => delete window.DATA[k]);
       Object.assign(window.DATA, fresh);
       paintShell(window.DATA);
@@ -266,6 +301,12 @@
     saveSettings: (s) => patch("/ai/settings", s),
     playground: (question, tone) => post("/ai/playground", { question, tone }),
     addKnowledgeText: (title, content) => post("/ai/knowledge", { type: "TEXT", title, content }),
+    addKnowledgeLink: (title, url) => post("/ai/knowledge", { type: "WEBSITE", title, url }),
+    uploadKnowledge: (file) => upload("/ai/knowledge/upload", file),
+    deleteKnowledge: (id) => del(`/ai/knowledge/${id}`),
+    upload,
+    suggestions: (convId) => get(`/conversations/${convId}/suggestions`),
+    dashboard: (period) => get(`/dashboard?period=${period}`),
     signOut: () => { post("/auth/logout").catch(() => {}); store.token = null; location.reload(); },
   };
 
@@ -283,7 +324,7 @@
     window.DATA = data;
     paintShell(data);
     // modules.js registers the newer screens before app.js draws the first page.
-    for (const src of ["modules.js", "modules2.js"]) await new Promise((res) => { const m = document.createElement("script"); m.src = src; m.onload = m.onerror = res; document.body.appendChild(m); });
+    for (const src of ["modules.js", "modules2.js", "modules3.js"]) await new Promise((res) => { const m = document.createElement("script"); m.src = src; m.onload = m.onerror = res; document.body.appendChild(m); });
     const app = document.createElement("script");
     app.src = "app.js";
     document.body.appendChild(app);

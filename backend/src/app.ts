@@ -29,6 +29,7 @@ import integrationRoutes from "./routes/integrations.ts";
 import payRoutes from "./routes/pay.ts";
 import posRoutes from "./routes/pos.ts";
 import accountRoutes from "./routes/accounts.ts";
+import teamRoutes from "./routes/team.ts";
 import adsRoutes from "./routes/ads.ts";
 import callRoutes, { voiceWebhookRoutes } from "./routes/calls.ts";
 import siteRoutes, { refreshDomains, rewriteForDomain, storefrontApi, storefrontRoutes } from "./routes/sites.ts";
@@ -72,7 +73,7 @@ export async function buildApp() {
 
   await app.register(cors, { origin: env.CORS_ORIGINS.split(",").map((s) => s.trim()), credentials: true, methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], allowedHeaders: ["Content-Type", "Authorization", "X-Workspace-Id", "Idempotency-Key"] });
   await app.register(cookie);
-  await app.register(rateLimit, { max: 300, timeWindow: "1 minute" });
+  await app.register(rateLimit, { max: env.RATE_LIMIT_MAX, timeWindow: "1 minute" });
   await app.register(multipart, { limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
   await app.register(swagger, {
     openapi: {
@@ -103,7 +104,7 @@ export async function buildApp() {
 
   await app.register(
     async (api) => {
-      for (const routes of [authRoutes, workspaceRoutes, channelRoutes, webhookRoutes, conversationRoutes, contactRoutes, commentRoutes, leadRoutes, orderRoutes, catalogRoutes, aiRoutes, automationRoutes, postRoutes, dashboardRoutes, widgetRoutes, integrationRoutes, payRoutes, posRoutes, accountRoutes, adsRoutes, callRoutes, voiceWebhookRoutes, siteRoutes, storefrontApi]) {
+      for (const routes of [authRoutes, workspaceRoutes, channelRoutes, webhookRoutes, conversationRoutes, contactRoutes, commentRoutes, leadRoutes, orderRoutes, catalogRoutes, aiRoutes, automationRoutes, postRoutes, dashboardRoutes, widgetRoutes, integrationRoutes, payRoutes, posRoutes, accountRoutes, teamRoutes, adsRoutes, callRoutes, voiceWebhookRoutes, siteRoutes, storefrontApi]) {
         await api.register(routes);
       }
     },

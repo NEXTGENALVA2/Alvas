@@ -8,6 +8,8 @@ import type { InboundComment } from "../channels/types.ts";
 import type { CommentDecision } from "../ai/types.ts";
 import { upsertLead } from "./leads.ts";
 import { runCommentAutomation } from "./automation.ts";
+import { classifyComment, filterSettings, type FilterResult, type FilterSettings } from "./commentFilter.ts";
+import { phoneKey } from "./orderLinks.ts";
 
 export async function ingestComment(ev: InboundComment) {
   const channel = await prisma.channel.findUnique({ where: { type_externalId: { type: ev.channelType, externalId: ev.channelExternalId } } });
@@ -35,13 +37,70 @@ export async function ingestComment(ev: InboundComment) {
     },
   });
   emitToWorkspace(channel.workspaceId, "comment.created", comment);
-  // A matching comment rule (price → DM, hide spam) answers first; the AI only sees what no rule handled.
+  // 1. The filter hides what must not stay public, sends complaints to a person, and labels the rest.
+  const cfg = await filterSettings(channel.workspaceId);
+  const verdict = classifyComment(comment.text, cfg);
+  const stopped = await applyFilter(comment.id, verdict, cfg).catch((e) => {
+    console.warn("[comments] filter failed", e?.message ?? e);
+    return false;
+  });
+  if (stopped) return comment;
+  // 2. A matching comment rule (price → DM) answers next; 3. the AI only sees what no rule handled.
   const handled = await runCommentAutomation(comment.id).catch((e) => {
     console.warn("[automation] comment rules failed", e?.message ?? e);
     return false;
   });
   if (!handled) await enqueue("comments", { commentId: comment.id });
   return comment;
+}
+
+/**
+ * Act on the filter's verdict. A phone number becomes a lead (and gets a private message if the comment is hidden).
+ * Returns true when the comment is dealt with and rules and the AI should not see it.
+ */
+export async function applyFilter(commentId: string, f: FilterResult, cfg: FilterSettings) {
+  const c = await commentWithChannel(commentId);
+  if (!c) return true;
+  const channel = c.post.channel;
+  const adapter = adapterFor(channel);
+  const data: Record<string, unknown> = { category: f.category, filterReason: f.reason };
+  if (f.action === "hide") {
+    await adapter.hideComment?.(channel, c.externalId, true);
+    data.state = "HIDDEN";
+  } else if (f.action === "review") data.state = "REVIEW";
+  else if (f.action === "skip") Object.assign(data, { state: "REPLIED", repliedBy: "SYSTEM", repliedAt: new Date() });
+
+  if (f.phone && cfg.phoneToLead) {
+    let contactId = c.contactId;
+    const key = phoneKey(f.phone);
+    if (!contactId && key) contactId = (await prisma.contact.findFirst({ where: { workspaceId: c.workspaceId, deletedAt: null, phone: { endsWith: key } } }))?.id ?? null;
+    if (!contactId) contactId = (await prisma.contact.create({ data: { workspaceId: c.workspaceId, name: c.authorName, phone: f.phone, source: `Comment on ${c.post.title}` } })).id;
+    else await prisma.contact.updateMany({ where: { id: contactId, phone: null }, data: { phone: f.phone } });
+    data.contactId = contactId;
+    await upsertLead({ workspaceId: c.workspaceId, contactId, channelType: channel.type, source: `Comment on ${c.post.title}`, note: c.text.slice(0, 200) });
+    if (f.action === "hide" && cfg.phoneDm.trim()) {
+      const first = c.authorName.split(/\s+/)[0];
+      await adapter.privateReply?.(channel, c.externalId, cfg.phoneDm.replaceAll("{name}", first)).catch((e) => console.warn("[comments] private reply failed", e.message));
+    }
+  }
+  const updated = await prisma.comment.update({ where: { id: c.id }, data });
+  emitToWorkspace(c.workspaceId, "comment.updated", updated);
+  return f.action !== "pass";
+}
+
+/** Run the filter again over recent comments that are still waiting, after the settings change. */
+export async function refilterRecent(workspaceId: string) {
+  const cfg = await filterSettings(workspaceId);
+  const rows = await prisma.comment.findMany({ where: { workspaceId, state: { in: ["NEW", "REVIEW"] }, createdAt: { gte: new Date(Date.now() - 14 * 86400_000) } }, select: { id: true, text: true }, take: 500 });
+  let hidden = 0;
+  for (const r of rows) {
+    const f = classifyComment(r.text, cfg);
+    if (f.action === "hide" || f.action === "skip") {
+      await applyFilter(r.id, f, cfg);
+      if (f.action === "hide") hidden++;
+    }
+  }
+  return { checked: rows.length, hidden };
 }
 
 const commentWithChannel = (id: string, workspaceId?: string) =>
@@ -88,7 +147,7 @@ export async function commentAction(workspaceId: string, id: string, action: "re
       break;
     case "unhide":
       await adapter.hideComment?.(channel, c.externalId, false);
-      updated = await prisma.comment.update({ where: { id }, data: { state: c.reply ? "REPLIED" : "REVIEW" } });
+      updated = await prisma.comment.update({ where: { id }, data: { state: c.reply ? "REPLIED" : "REVIEW", filterReason: null } });
       break;
     case "delete":
       await adapter.deleteComment?.(channel, c.externalId);

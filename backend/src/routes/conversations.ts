@@ -11,7 +11,10 @@ import { upsertLead } from "../services/leads.ts";
 import { buildReplyContext } from "../ai/context.ts";
 import { ai } from "../ai/provider.ts";
 import { Prisma } from "../generated/prisma/client.ts";
+import { ChannelType } from "../generated/prisma/enums.ts";
 import { IdParam, initialsOf } from "./_shared.ts";
+import { REASON_KEYS, assertReason, linkOrder, ordersForConversation, unlinkOrder } from "../services/orderLinks.ts";
+import { TAG_COLORS, createTag, deleteTag, listTags, updateTag } from "../services/tags.ts";
 
 const listInclude = { contact: true, channel: true } satisfies Prisma.ConversationInclude;
 type ConvRow = Prisma.ConversationGetPayload<{ include: typeof listInclude }>;
@@ -32,6 +35,7 @@ const row = (c: ConvRow) => ({
   avatarUrl: c.contact.avatarUrl,
   contactId: c.contactId,
   channel: c.channel.type,
+  channelId: c.channelId,
   page: c.channel.name,
   label: c.label,
   tags: c.tags,
@@ -58,7 +62,10 @@ export default async function conversationRoutes(app: FastifyInstance) {
         querystring: z.object({
           filter: z.enum(["all", "unread", "awaiting", "orders"]).default("all"),
           q: z.string().optional(),
-          channel: z.enum(["MESSENGER", "INSTAGRAM", "WHATSAPP", "TELEGRAM", "WEB"]).optional(),
+          channel: z.enum(ChannelType).optional(),
+          channelId: z.string().optional().describe("One page, number or account"),
+          label: z.enum(["CUSTOMER", "LEAD", "ORDER"]).optional(),
+          tag: z.string().optional(),
           assignee: z.string().optional().describe("user id, or 'me'"),
           cursor: z.string().optional(),
           limit: z.coerce.number().min(1).max(100).default(30),
@@ -66,7 +73,7 @@ export default async function conversationRoutes(app: FastifyInstance) {
       },
     },
     async (req) => {
-      const { filter, q, channel, assignee, cursor, limit } = req.query;
+      const { filter, q, channel, channelId, label, tag, assignee, cursor, limit } = req.query;
       const ws = req.ctx.workspaceId;
       const where: Prisma.ConversationWhereInput = {
         workspaceId: ws,
@@ -75,6 +82,9 @@ export default async function conversationRoutes(app: FastifyInstance) {
         ...(filter === "awaiting" ? { awaitingHuman: true } : {}),
         ...(filter === "orders" ? { label: "ORDER" } : {}),
         ...(channel ? { channel: { type: channel } } : {}),
+        ...(channelId ? { channelId } : {}),
+        ...(label ? { label } : {}),
+        ...(tag ? { tags: { has: tag } } : {}),
         ...(assignee ? { assigneeId: assignee === "me" ? req.ctx.userId : assignee } : {}),
         ...(q
           ? {
@@ -267,8 +277,48 @@ export default async function conversationRoutes(app: FastifyInstance) {
     const c = await prisma.conversation.findFirst({ where: { id: req.params.id, workspaceId: req.ctx.workspaceId }, include: { channel: true, contact: true } });
     if (!c) throw notFound("Conversation");
     const { lead, created } = await upsertLead({ workspaceId: req.ctx.workspaceId, contactId: c.contactId, conversationId: c.id, channelType: c.channel.type, source: c.contact.source, note: req.body?.note ?? c.lastMessagePreview, ownerId: req.ctx.userId });
+    // Someone who already ordered stays an order customer; everyone else becomes a lead.
+    if (c.label === "CUSTOMER") {
+      const updated = await prisma.conversation.update({ where: { id: c.id }, data: { label: "LEAD" }, include: listInclude });
+      emitToWorkspace(req.ctx.workspaceId, "conversation.updated", row(updated));
+    }
     return { lead, created };
   });
+
+  // ---- orders attached to this chat ----
+  r.get("/conversations/:id/orders", { onRequest: [app.member()], schema: { tags: ["inbox"], params: IdParam } }, async (req) => ordersForConversation(req.ctx.workspaceId, req.params.id));
+
+  r.post(
+    "/conversations/:id/orders",
+    {
+      onRequest: [app.member("AGENT")],
+      schema: { tags: ["inbox"], params: IdParam, body: z.object({ orderId: z.string().optional(), number: z.coerce.number().int().optional(), reason: z.enum(REASON_KEYS).default("other"), note: z.string().max(300).optional() }) },
+    },
+    async (req) => {
+      const b = req.body;
+      const o = b.orderId
+        ? await prisma.order.findFirst({ where: { id: b.orderId, workspaceId: req.ctx.workspaceId, deletedAt: null } })
+        : b.number
+          ? await prisma.order.findFirst({ where: { number: b.number, workspaceId: req.ctx.workspaceId, deletedAt: null } })
+          : null;
+      if (!o) throw notFound("Order");
+      return linkOrder(req.ctx.workspaceId, o.id, req.params.id, assertReason(b.reason), { type: "HUMAN", id: req.ctx.userId }, b.note);
+    },
+  );
+
+  r.delete("/conversations/:id/orders/:orderId", { onRequest: [app.member("AGENT")], schema: { tags: ["inbox"], params: IdParam.extend({ orderId: z.string() }) } }, async (req) =>
+    unlinkOrder(req.ctx.workspaceId, req.params.orderId, req.params.id, { type: "HUMAN", id: req.ctx.userId }),
+  );
+
+  // ---- tags ----
+  r.get("/tags", { onRequest: [app.member()], schema: { tags: ["inbox"] } }, async (req) => listTags(req.ctx.workspaceId));
+  r.post("/tags", { onRequest: [app.member("AGENT")], schema: { tags: ["inbox"], body: z.object({ name: z.string().min(1).max(40), color: z.enum(TAG_COLORS).default("gray") }) } }, async (req, reply) =>
+    reply.code(201).send(await createTag(req.ctx.workspaceId, req.body.name, req.body.color)),
+  );
+  r.patch("/tags/:id", { onRequest: [app.member("ADMIN")], schema: { tags: ["inbox"], params: IdParam, body: z.object({ name: z.string().min(1).max(40).optional(), color: z.enum(TAG_COLORS).optional(), sort: z.number().int().min(0).optional() }) } }, async (req) =>
+    updateTag(req.ctx.workspaceId, req.params.id, req.body),
+  );
+  r.delete("/tags/:id", { onRequest: [app.member("ADMIN")], schema: { tags: ["inbox"], params: IdParam } }, async (req) => deleteTag(req.ctx.workspaceId, req.params.id));
 
   // ---- message actions ----
   r.post("/messages/:id/retry", { onRequest: [app.member("AGENT")], schema: { tags: ["inbox"], params: IdParam } }, async (req) => {

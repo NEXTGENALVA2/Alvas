@@ -66,7 +66,14 @@ export function registerJobs() {
     await runInsight({ contactId });
   });
   registerHandler("courier", () => syncCourierStatuses());
-  registerHandler("ads", () => syncAllAds());
+  registerHandler("ads", async () => {
+    await syncAllAds();
+    // Monthly costs are posted on their day, checked on the same six-hourly beat.
+    const { postRecurringCosts } = await import("../services/payroll.ts");
+    const { prisma } = await import("../lib/prisma.ts");
+    const ws = await prisma.recurringCost.findMany({ where: { active: true }, distinct: ["workspaceId"], select: { workspaceId: true } });
+    for (const w of ws) await postRecurringCosts(w.workspaceId).catch((e) => console.warn("[costs] posting failed", e?.message ?? e));
+  });
   registerHandler("posts", async () => {
     await runDuePosts();
   });

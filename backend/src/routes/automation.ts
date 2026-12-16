@@ -4,6 +4,11 @@ import { z } from "zod";
 import { prisma } from "../lib/prisma.ts";
 import { notFound, badRequest } from "../lib/errors.ts";
 import { IdParam } from "./_shared.ts";
+import { PLATFORMS } from "../channels/platforms.ts";
+import type { ChannelType } from "../generated/prisma/enums.ts";
+
+/** Rules run on chats and comments, so only platforms that have them. */
+const AUTOMATION_CHANNELS = PLATFORMS.filter((p) => p.chat || p.comments).map((p) => p.type) as [ChannelType, ...ChannelType[]];
 import { ActionZ, ConfigZ, ORDER_STATUSES, RULE_TEMPLATES, TRIGGERS, VARIABLES, dryRun, serializeRule } from "../services/automation.ts";
 
 const RuleBody = z.object({
@@ -11,7 +16,7 @@ const RuleBody = z.object({
   trigger: z.enum(TRIGGERS).default("message"),
   match: z.enum(["any", "all", "exact"]).default("any"),
   keywords: z.array(z.string().trim().min(1).max(60)).max(40).default([]),
-  channels: z.array(z.enum(["MESSENGER", "INSTAGRAM", "WHATSAPP", "TELEGRAM", "WEB"])).default([]),
+  channels: z.array(z.enum(AUTOMATION_CHANNELS)).default([]),
   config: ConfigZ,
   actions: z.array(ActionZ).min(1, "Add at least one action").max(10),
   stopAi: z.boolean().default(true),
@@ -23,7 +28,7 @@ const RulePatch = z.object({
   trigger: z.enum(TRIGGERS).optional(),
   match: z.enum(["any", "all", "exact"]).optional(),
   keywords: z.array(z.string().trim().min(1).max(60)).max(40).optional(),
-  channels: z.array(z.enum(["MESSENGER", "INSTAGRAM", "WHATSAPP", "TELEGRAM", "WEB"])).optional(),
+  channels: z.array(z.enum(AUTOMATION_CHANNELS)).optional(),
   config: z.record(z.string(), z.unknown()).optional(),
   actions: z.array(ActionZ).min(1).max(10).optional(),
   stopAi: z.boolean().optional(),

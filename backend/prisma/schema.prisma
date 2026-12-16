@@ -26,6 +26,18 @@ enum ChannelType {
   WHATSAPP
   TELEGRAM
   WEB
+  TIKTOK
+  YOUTUBE
+  X
+  THREADS
+  LINKEDIN
+  PINTEREST
+  REDDIT
+  BLUESKY
+  MASTODON
+  TUMBLR
+  GOOGLE_BUSINESS
+  DISCORD
 }
 
 enum ChannelStatus {
@@ -266,6 +278,13 @@ model Workspace {
   adInsights     AdInsight[]
   scheduledPosts ScheduledPost[]
   automationRuns AutomationRun[]
+  orderLinks     OrderLink[]
+  tagDefs        ConversationTag[]
+  employees      Employee[]
+  payrollRuns    PayrollRun[]
+  payslips       Payslip[]
+  advances       SalaryAdvance[]
+  recurringCosts RecurringCost[]
   calls          Call[]
   sites          Site[]
 }
@@ -313,6 +332,8 @@ model Channel {
   settings       Json          @default("{}")
   status         ChannelStatus @default(CONNECTED)
   tokenExpiresAt DateTime?
+  /// OAuth refresh token (encrypted): used to get a new access token when it expires.
+  refreshTokenEnc String?
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
 
@@ -422,11 +443,12 @@ model Conversation {
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  contact   Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
-  channel   Channel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  workspace Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  contact   Contact     @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  channel   Channel     @relation(fields: [channelId], references: [id], onDelete: Cascade)
   messages  Message[]
   orders    Order[]
+  links     OrderLink[]
 
   @@unique([channelId, contactId])
   @@index([workspaceId, lastMessageAt(sort: Desc)])
@@ -491,22 +513,24 @@ model Post {
 }
 
 model Comment {
-  id          String       @id @default(uuid())
-  workspaceId String
-  postId      String
-  contactId   String?
-  externalId  String
-  authorName  String
-  text        String
-  lang        String?
-  parentId    String?
-  state       CommentState @default(NEW)
-  category    String? // Price question, Delivery, Spam, Troll, Order intent ...
-  confidence  Float?
-  reply       String?
-  repliedBy   ActorType?
-  repliedAt   DateTime?
-  createdAt   DateTime     @default(now())
+  id           String       @id @default(uuid())
+  workspaceId  String
+  postId       String
+  contactId    String?
+  externalId   String
+  authorName   String
+  text         String
+  lang         String?
+  parentId     String?
+  state        CommentState @default(NEW)
+  category     String? // Price question, Delivery, Spam, Troll, Order intent ...
+  /// Why the comment filter acted: "Phone number", "Link", "Bad word", "Competitor"...
+  filterReason String?
+  confidence   Float?
+  reply        String?
+  repliedBy    ActorType?
+  repliedAt    DateTime?
+  createdAt    DateTime     @default(now())
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   post      Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
@@ -617,6 +641,8 @@ model Order {
   subtotalPaisa       Int
   deliveryChargePaisa Int
   totalPaisa          Int
+  /// How the order came in when it is not obvious from source and chat: chat, comment, phone, manual, website, pos.
+  origin              String?
   courierProvider     String? // courier provider key, e.g. "steadfast"
   consignmentId       String?
   trackingCode        String?
@@ -634,6 +660,7 @@ model Order {
   events       OrderEvent[]
   messages     Message[]
   payments     Payment[]
+  links        OrderLink[]
   shift        RegisterShift? @relation(fields: [shiftId], references: [id], onDelete: SetNull)
 
   @@unique([workspaceId, number])
@@ -658,6 +685,42 @@ model OrderItem {
   variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
 
   @@index([orderId])
+}
+
+/// A chat attached to an order: the chat it was placed in, or a later chat about it (cancel, exchange, complaint).
+model OrderLink {
+  id             String    @id @default(uuid())
+  workspaceId    String
+  orderId        String
+  conversationId String
+  /// placed | cancel | change | delivery | payment | complaint | other
+  reason         String    @default("other")
+  note           String?
+  linkedById     String?
+  linkedByType   ActorType @default(HUMAN)
+  createdAt      DateTime  @default(now())
+
+  workspace    Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  order        Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, conversationId])
+  @@index([workspaceId, conversationId])
+}
+
+/// A tag the team puts on chats, like Facebook's labels: "Order placed", "Follow up", "VIP".
+model ConversationTag {
+  id          String   @id @default(uuid())
+  workspaceId String
+  name        String
+  /// gray | red | orange | yellow | green | teal | blue | purple | pink
+  color       String   @default("gray")
+  sort        Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, name])
 }
 
 model OrderEvent {
@@ -702,6 +765,8 @@ model AiSettings {
   handoffOnRefund    Boolean  @default(true)
   handoffWhenUnsure  Boolean  @default(true)
   autoHideSpam       Boolean  @default(true)
+  /// Comment filter: phone numbers, links, bad words, competitors, block and allow lists. See services/commentFilter.ts.
+  commentFilters     Json     @default("{}")
   wordsToAvoid       String[] @default([])
   extraInstructions  String?
   monthlyCreditLimit Int      @default(10000)
@@ -831,22 +896,33 @@ model AutomationRun {
 
 /// A post written in the planner, published to one or more pages now or at a set time.
 model ScheduledPost {
-  id          String    @id @default(uuid())
-  workspaceId String
-  caption     String
-  mediaUrls   String[]  @default([])
-  link        String?
-  channelIds  String[]  @default([])
-  productId   String?
+  id            String    @id @default(uuid())
+  workspaceId   String
+  caption       String
+  mediaUrls     String[]  @default([])
+  link          String?
+  channelIds    String[]  @default([])
+  productId     String?
+  /// post | reel | story
+  format        String    @default("post")
+  videoUrl      String?
+  /// { [channelId]: { caption } }: a different caption on one page.
+  perChannel    Json      @default("{}")
+  /// Instagram collab accounts and Facebook pages invited as co-authors.
+  collaborators String[]  @default([])
+  /// Pages and people tagged (mentioned) in the post.
+  mentions      String[]  @default([])
+  /// Posted as the first comment right after publishing: price, link, hashtags.
+  firstComment  String?
   /// DRAFT | SCHEDULED | PUBLISHING | PUBLISHED | PARTIAL | FAILED
-  status      String    @default("DRAFT")
-  scheduledAt DateTime?
-  publishedAt DateTime?
+  status        String    @default("DRAFT")
+  scheduledAt   DateTime?
+  publishedAt   DateTime?
   /// [{ channelId, ok, postId?, externalId?, url?, error? }]
-  results     Json      @default("[]")
-  createdById String?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  results       Json      @default("[]")
+  createdById   String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
@@ -975,10 +1051,146 @@ model Expense {
   spentAt     DateTime @default(now())
   createdById String?
   createdAt   DateTime @default(now())
+  /// Posted automatically from a monthly cost, once per month.
+  recurringId String?
+  month       String?
+  /// Posted when a payslip is paid.
+  payslipId   String?  @unique
+
+  workspace Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  recurring RecurringCost? @relation(fields: [recurringId], references: [id], onDelete: SetNull)
+
+  @@unique([recurringId, month])
+  @@index([workspaceId, spentAt])
+}
+
+/// A cost that comes every month: rent, internet, software subscriptions. Posted as an expense each month.
+model RecurringCost {
+  id          String   @id @default(uuid())
+  workspaceId String
+  name        String
+  category    String
+  amountPaisa Int
+  dayOfMonth  Int      @default(1)
+  /// First month it applies, YYYY-MM. endMonth is the last month, if it stops.
+  startMonth  String
+  endMonth    String?
+  vendor      String?
+  note        String?
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  expenses  Expense[]
 
-  @@index([workspaceId, spentAt])
+  @@index([workspaceId])
+}
+
+// ---------- team and payroll ----------
+
+model Employee {
+  id                      String    @id @default(uuid())
+  workspaceId             String
+  name                    String
+  phone                   String?
+  email                   String?
+  title                   String?
+  department              String?
+  /// The team login of this person, if they use Dakghor. Links their chat orders to commission.
+  userId                  String?
+  joinedAt                DateTime  @default(now())
+  leftAt                  DateTime?
+  active                  Boolean   @default(true)
+  /// monthly | daily
+  salaryType              String    @default("monthly")
+  /// Monthly salary, or the day rate for daily workers.
+  baseSalaryPaisa         Int       @default(0)
+  /// Fixed monthly extras: transport, mobile bill, lunch.
+  allowancePaisa          Int       @default(0)
+  /// Paid for every delivered order this person placed in the month.
+  commissionPerOrderPaisa Int       @default(0)
+  payMethod               String?
+  payAccount              String?
+  note                    String?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+
+  workspace Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  payslips  Payslip[]
+  advances  SalaryAdvance[]
+
+  @@index([workspaceId, active])
+}
+
+/// One month's payroll: draft, then approved, then paid.
+model PayrollRun {
+  id          String    @id @default(uuid())
+  workspaceId String
+  month       String
+  /// draft | approved | paid
+  status      String    @default("draft")
+  workingDays Int       @default(26)
+  note        String?
+  createdById String?
+  approvedAt  DateTime?
+  paidAt      DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  payslips  Payslip[]
+
+  @@unique([workspaceId, month])
+}
+
+model Payslip {
+  id                   String    @id @default(uuid())
+  workspaceId          String
+  runId                String
+  employeeId           String
+  basePaisa            Int       @default(0)
+  /// Days worked, for daily workers; days absent without pay, for monthly ones.
+  daysWorked           Float?
+  absentDays           Float     @default(0)
+  absentDeductionPaisa Int       @default(0)
+  allowancePaisa       Int       @default(0)
+  commissionOrders     Int       @default(0)
+  commissionPaisa      Int       @default(0)
+  bonusPaisa           Int       @default(0)
+  overtimePaisa        Int       @default(0)
+  deductionPaisa       Int       @default(0)
+  /// Salary advances taken back from this month's pay.
+  advancePaisa         Int       @default(0)
+  grossPaisa           Int       @default(0)
+  netPaisa             Int       @default(0)
+  paidPaisa            Int       @default(0)
+  paidAt               DateTime?
+  payMethod            String?
+  note                 String?
+
+  workspace Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  run       PayrollRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  employee  Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, employeeId])
+}
+
+/// Money paid to an employee ahead of salary, taken back in a later payroll.
+model SalaryAdvance {
+  id             String   @id @default(uuid())
+  workspaceId    String
+  employeeId     String
+  amountPaisa    Int
+  givenAt        DateTime @default(now())
+  note           String?
+  recoveredRunId String?
+  createdAt      DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employee  Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId])
 }
 
 // ---------- ads manager ----------

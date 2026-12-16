@@ -9,6 +9,7 @@ import { amountDue, applyToOrder, customerCountry, gatewaysForCustomer, payPageU
 import { formatMoney } from "../lib/money.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { IdParam } from "./_shared.ts";
+import { LINK_REASONS, REASON_KEYS, VIA, assertReason, chatsForOrder, linkOrder, unlinkOrder } from "../services/orderLinks.ts";
 
 const OPEN = ["PENDING", "CONFIRMED", "PICKUP_BOOKED", "IN_TRANSIT"] as const;
 const FILTERS: Record<string, Prisma.OrderWhereInput> = {
@@ -27,7 +28,7 @@ export default async function orderRoutes(app: FastifyInstance) {
     "/orders",
     {
       onRequest: [app.member()],
-      schema: { tags: ["orders"], querystring: z.object({ f: z.enum(["all", "open", "delivered", "returned"]).default("all"), source: z.enum(["ONLINE", "POS", "STOREFRONT"]).optional(), q: z.string().optional(), cursor: z.string().optional(), limit: z.coerce.number().min(1).max(100).default(30) }) },
+      schema: { tags: ["orders"], querystring: z.object({ f: z.enum(["all", "open", "delivered", "returned"]).default("all"), source: z.enum(["ONLINE", "POS", "STOREFRONT"]).optional(), via: z.enum(["chat", "comment", "phone", "website", "pos", "manual"]).optional(), linked: z.enum(["yes", "no"]).optional().describe("Only orders with (or without) a chat attached"), q: z.string().optional(), cursor: z.string().optional(), limit: z.coerce.number().min(1).max(100).default(30) }) },
     },
     async (req) => {
       const ws = req.ctx.workspaceId;
@@ -38,13 +39,17 @@ export default async function orderRoutes(app: FastifyInstance) {
         deletedAt: null,
         ...FILTERS[f],
         ...(req.query.source ? { source: req.query.source } : {}),
+        ...(req.query.via ? { origin: req.query.via } : {}),
+        ...(req.query.linked === "yes" ? { links: { some: {} } } : req.query.linked === "no" ? { links: { none: {} } } : {}),
         ...(q ? { OR: [...(num ? [{ number: num }] : []), { customerName: { contains: q, mode: "insensitive" } }, { phone: { contains: q } }, { trackingCode: { contains: q } }] } : {}),
       };
       const rows = await prisma.order.findMany({ where, include: orderInclude, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: limit + 1, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
       const counts = Object.fromEntries(
         await Promise.all(Object.entries(FILTERS).map(async ([k, w]) => [k, await prisma.order.count({ where: { workspaceId: ws, deletedAt: null, ...w } })] as const)),
       );
-      return { items: rows.slice(0, limit).map(serializeOrder), nextCursor: rows.length > limit ? rows[limit - 1].id : null, counts };
+      const viaRows = await prisma.order.groupBy({ by: ["origin"], where: { workspaceId: ws, deletedAt: null }, _count: true });
+      const via = Object.fromEntries(viaRows.map((v) => [v.origin ?? "manual", v._count]));
+      return { items: rows.slice(0, limit).map(serializeOrder), nextCursor: rows.length > limit ? rows[limit - 1].id : null, counts, via };
     },
   );
 
@@ -77,6 +82,7 @@ export default async function orderRoutes(app: FastifyInstance) {
           country: z.string().regex(/^[A-Za-z]{2}$/).optional().describe("Customer country, picks the payment gateways they see"),
           deliveryChargeTaka: z.number().min(0).optional(),
           note: z.string().optional(),
+          origin: z.enum(["chat", "comment", "phone", "manual"]).optional().describe("How the order came in, when it was not typed in a chat"),
         }),
       },
     },
@@ -107,6 +113,7 @@ export default async function orderRoutes(app: FastifyInstance) {
         customerCountry: b.country?.toUpperCase(),
         actorType: "HUMAN",
         actorId: req.ctx.userId,
+        origin: b.origin ?? (b.conversationId ? "chat" : "manual"),
       });
       return reply.code(201).send(serializeOrder(order));
     },
@@ -117,6 +124,28 @@ export default async function orderRoutes(app: FastifyInstance) {
     { onRequest: [app.member("AGENT")], schema: { tags: ["orders"], params: IdParam, body: z.object({ status: z.enum(["PENDING", "CONFIRMED", "PICKUP_BOOKED", "IN_TRANSIT", "DELIVERED", "RETURNED", "CANCELLED"]), note: z.string().optional() }) } },
     async (req) => serializeOrder(await setOrderStatus(req.ctx.workspaceId, req.params.id, req.body.status, { type: "HUMAN", id: req.ctx.userId }, req.body.note)),
   );
+
+  // ---- chats attached to an order ----
+  r.get("/orders/meta/links", { onRequest: [app.member()], schema: { tags: ["orders"] } }, async () => ({ reasons: LINK_REASONS, via: VIA }));
+
+  r.get("/orders/:id/chats", { onRequest: [app.member()], schema: { tags: ["orders"], params: IdParam } }, async (req) => chatsForOrder(req.ctx.workspaceId, req.params.id));
+
+  r.post(
+    "/orders/:id/chats",
+    { onRequest: [app.member("AGENT")], schema: { tags: ["orders"], params: IdParam, body: z.object({ conversationId: z.string(), reason: z.enum(REASON_KEYS).default("other"), note: z.string().max(300).optional() }) } },
+    async (req) => linkOrder(req.ctx.workspaceId, req.params.id, req.body.conversationId, assertReason(req.body.reason), { type: "HUMAN", id: req.ctx.userId }, req.body.note),
+  );
+
+  r.delete("/orders/:id/chats/:conversationId", { onRequest: [app.member("AGENT")], schema: { tags: ["orders"], params: IdParam.extend({ conversationId: z.string() }) } }, async (req) =>
+    unlinkOrder(req.ctx.workspaceId, req.params.id, req.params.conversationId, { type: "HUMAN", id: req.ctx.userId }),
+  );
+
+  /** Change how an order is marked as coming in (a phone order typed in later, a comment order). */
+  r.patch("/orders/:id/origin", { onRequest: [app.member("AGENT")], schema: { tags: ["orders"], params: IdParam, body: z.object({ origin: z.enum(["chat", "comment", "phone", "website", "pos", "manual"]) }) } }, async (req) => {
+    const res = await prisma.order.updateMany({ where: { id: req.params.id, workspaceId: req.ctx.workspaceId, deletedAt: null }, data: { origin: req.body.origin } });
+    if (!res.count) throw notFound("Order");
+    return serializeOrder(await getOrder(req.ctx.workspaceId, req.params.id));
+  });
 
   r.post(
     "/orders/:id/book-courier",

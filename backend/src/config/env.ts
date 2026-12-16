@@ -35,6 +35,33 @@ const schema = z.object({
   META_VERIFY_TOKEN: z.string().default("dakghor-verify"),
   META_GRAPH_VERSION: z.string().default("v23.0"),
   TELEGRAM_WEBHOOK_SECRET: z.string().optional(),
+  /** Where the dashboard runs: OAuth logins return here. */
+  FRONTEND_URL: z.string().default("http://localhost:4173"),
+  /** Requests per minute per address. The dashboard loads every open chat on each refresh (about 120 requests). */
+  RATE_LIMIT_MAX: z.coerce.number().int().min(60).default(1000),
+  /**
+   * OAuth apps for one-click "Connect" buttons. Each is optional: without it, that platform is connected by pasting
+   * a token. Register `${PUBLIC_URL}/api/v1/channels/oauth/<TYPE>/callback` as the redirect URL in each app.
+   */
+  META_APP_ID: z.string().optional(),
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
+  X_CLIENT_ID: z.string().optional(),
+  X_CLIENT_SECRET: z.string().optional(),
+  LINKEDIN_CLIENT_ID: z.string().optional(),
+  LINKEDIN_CLIENT_SECRET: z.string().optional(),
+  /** LinkedIn REST API version (YYYYMM). LinkedIn retires each version about a year after release. */
+  LINKEDIN_VERSION: z.string().regex(/^\d{6}$/).default("202610"),
+  PINTEREST_APP_ID: z.string().optional(),
+  PINTEREST_APP_SECRET: z.string().optional(),
+  REDDIT_CLIENT_ID: z.string().optional(),
+  REDDIT_CLIENT_SECRET: z.string().optional(),
+  THREADS_APP_ID: z.string().optional(),
+  THREADS_APP_SECRET: z.string().optional(),
+  TUMBLR_CLIENT_ID: z.string().optional(),
+  TUMBLR_CLIENT_SECRET: z.string().optional(),
+  TIKTOK_CLIENT_KEY: z.string().optional(),
+  TIKTOK_CLIENT_SECRET: z.string().optional(),
 
   // Couriers
   STEADFAST_BASE_URL: z.string().default("https://portal.packzy.com/api/v1"),

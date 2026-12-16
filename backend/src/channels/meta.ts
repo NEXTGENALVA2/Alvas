@@ -34,41 +34,106 @@ export const messenger: ChannelAdapter = {
     await postJson(graph(`${commentId}?access_token=${encodeURIComponent(token(channel))}`), undefined, {}, "DELETE");
   },
   publishPost: publishFacebook,
+  async commentOnPost(channel, postId, text) {
+    const res = await postJson(graph(`${postId}/comments?access_token=${encodeURIComponent(token(channel))}`), { message: text });
+    return { externalId: res.id };
+  },
 };
 
-/** Facebook page post: text (+ link), one photo, or several photos in one post. */
-async function publishFacebook(channel: Parameters<NonNullable<ChannelAdapter["publishPost"]>>[0], post: Parameters<NonNullable<ChannelAdapter["publishPost"]>>[1]) {
+type PubChannel = Parameters<NonNullable<ChannelAdapter["publishPost"]>>[0];
+type PubPost = Parameters<NonNullable<ChannelAdapter["publishPost"]>>[1];
+
+/**
+ * Facebook mentions: a numeric page id becomes an @[id] tag (needs the page mention permission), a name is written as @name.
+ * Facebook has no public API to invite a collab co-author, so collaborators are mentioned in the caption instead.
+ */
+function facebookCaption(post: PubPost) {
+  const tags = [...(post.mentions ?? []), ...(post.collaborators ?? [])].map((m) => m.trim().replace(/^@/, "")).filter(Boolean);
+  const line = [...new Set(tags)].map((m) => (/^\d{5,}$/.test(m) ? `@[${m}]` : `@${m}`)).join(" ");
+  return line ? `${post.caption}\n\n${line}` : post.caption;
+}
+
+/** Facebook page post: text (+ link), one photo, several photos, a video, a reel, or a photo story. */
+async function publishFacebook(channel: PubChannel, post: PubPost) {
   const t = encodeURIComponent(token(channel));
   const pageId = channel.externalId;
+  const caption = facebookCaption(post);
+  const format = post.format ?? "post";
   let id: string;
-  if (post.mediaUrls.length === 1) {
-    const res = await postJson(graph(`${pageId}/photos?access_token=${t}`), { url: post.mediaUrls[0], caption: post.caption });
+  if (format === "story") {
+    if (!post.mediaUrls.length) throw new Error("A Facebook story needs a picture");
+    const photo = (await postJson(graph(`${pageId}/photos?access_token=${t}`), { url: post.mediaUrls[0], published: false })).id;
+    id = (await postJson(graph(`${pageId}/photo_stories?access_token=${t}`), { photo_id: photo })).post_id;
+    return { externalId: id, url: `https://www.facebook.com/${pageId}` };
+  }
+  if (format === "reel") {
+    if (!post.videoUrl) throw new Error("A reel needs a video link");
+    const start = await postJson(graph(`${pageId}/video_reels?access_token=${t}`), { upload_phase: "start" });
+    await postJson(`https://rupload.facebook.com/video-upload/${env.META_GRAPH_VERSION}/${start.video_id}`, undefined, { Authorization: `OAuth ${token(channel)}`, file_url: post.videoUrl });
+    await postJson(graph(`${pageId}/video_reels?access_token=${t}`), { upload_phase: "finish", video_id: start.video_id, video_state: "PUBLISHED", description: caption });
+    return { externalId: String(start.video_id), url: `https://www.facebook.com/reel/${start.video_id}` };
+  }
+  if (post.videoUrl) {
+    id = (await postJson(graph(`${pageId}/videos?access_token=${t}`), { file_url: post.videoUrl, description: caption })).id;
+  } else if (post.mediaUrls.length === 1) {
+    const res = await postJson(graph(`${pageId}/photos?access_token=${t}`), { url: post.mediaUrls[0], caption });
     id = res.post_id ?? res.id;
   } else if (post.mediaUrls.length > 1) {
     const media: string[] = [];
     for (const url of post.mediaUrls.slice(0, 10)) media.push((await postJson(graph(`${pageId}/photos?access_token=${t}`), { url, published: false })).id);
-    id = (await postJson(graph(`${pageId}/feed?access_token=${t}`), { message: post.caption, attached_media: media.map((m) => ({ media_fbid: m })) })).id;
+    id = (await postJson(graph(`${pageId}/feed?access_token=${t}`), { message: caption, attached_media: media.map((m) => ({ media_fbid: m })) })).id;
   } else {
-    id = (await postJson(graph(`${pageId}/feed?access_token=${t}`), { message: post.caption, ...(post.link ? { link: post.link } : {}) })).id;
+    id = (await postJson(graph(`${pageId}/feed?access_token=${t}`), { message: caption, ...(post.link ? { link: post.link } : {}) })).id;
   }
   return { externalId: id, url: `https://www.facebook.com/${id}` };
 }
 
-/** Instagram needs at least one picture: a container is created, then published. Several pictures become a carousel. */
-async function publishInstagram(channel: Parameters<NonNullable<ChannelAdapter["publishPost"]>>[0], post: Parameters<NonNullable<ChannelAdapter["publishPost"]>>[1]) {
-  if (!post.mediaUrls.length) throw new Error("Instagram posts need at least one picture");
+const igUsers = (list?: string[]) => [...new Set((list ?? []).map((m) => m.trim().replace(/^@/, "")).filter((m) => /^[A-Za-z0-9._]{1,30}$/.test(m)))];
+
+/** Instagram makes video containers in the background: wait until one is ready before publishing it. */
+async function waitForContainer(id: string, t: string) {
+  for (let i = 0; i < 30; i++) {
+    const res: any = await fetch(graph(`${id}?fields=status_code&access_token=${t}`)).then((r) => r.json()).catch(() => ({}));
+    if (res.status_code === "FINISHED") return;
+    if (res.status_code === "ERROR" || res.status_code === "EXPIRED") throw new Error("Instagram could not process the video");
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  throw new Error("Instagram is still processing the video. Try publishing again in a minute.");
+}
+
+/**
+ * Instagram: a container is created, then published. Several pictures become a carousel, a video becomes a reel.
+ * Collaborators (up to 3) get a collab invite; mentions are tagged on the picture or reel.
+ */
+async function publishInstagram(channel: PubChannel, post: PubPost) {
   const t = encodeURIComponent(token(channel));
   const ig = channel.externalId;
+  const format = post.format ?? "post";
+  const collaborators = igUsers(post.collaborators).slice(0, 3);
+  const tagged = igUsers(post.mentions);
+  const userTags = tagged.length ? tagged.slice(0, 20).map((username, i) => ({ username, x: 0.2 + ((i * 0.15) % 0.6), y: 0.8 })) : undefined;
+  const extra = { ...(collaborators.length ? { collaborators } : {}) };
   let creation: string;
-  if (post.mediaUrls.length === 1) {
-    creation = (await postJson(graph(`${ig}/media?access_token=${t}`), { image_url: post.mediaUrls[0], caption: post.caption })).id;
+  if (format === "story") {
+    if (!post.videoUrl && !post.mediaUrls.length) throw new Error("An Instagram story needs a picture or a video");
+    creation = (await postJson(graph(`${ig}/media?access_token=${t}`), { media_type: "STORIES", ...(post.videoUrl ? { video_url: post.videoUrl } : { image_url: post.mediaUrls[0] }) })).id;
+    if (post.videoUrl) await waitForContainer(creation, t);
+  } else if (format === "reel" || post.videoUrl) {
+    if (!post.videoUrl) throw new Error("A reel needs a video link");
+    creation = (await postJson(graph(`${ig}/media?access_token=${t}`), { media_type: "REELS", video_url: post.videoUrl, caption: post.caption, share_to_feed: true, ...(tagged.length ? { user_tags: tagged.map((username) => ({ username })) } : {}), ...extra })).id;
+    await waitForContainer(creation, t);
+  } else if (!post.mediaUrls.length) {
+    throw new Error("Instagram posts need at least one picture");
+  } else if (post.mediaUrls.length === 1) {
+    creation = (await postJson(graph(`${ig}/media?access_token=${t}`), { image_url: post.mediaUrls[0], caption: post.caption, ...(userTags ? { user_tags: userTags } : {}), ...extra })).id;
   } else {
     const children: string[] = [];
-    for (const url of post.mediaUrls.slice(0, 10)) children.push((await postJson(graph(`${ig}/media?access_token=${t}`), { image_url: url, is_carousel_item: true })).id);
-    creation = (await postJson(graph(`${ig}/media?access_token=${t}`), { media_type: "CAROUSEL", children: children.join(","), caption: post.caption })).id;
+    for (const [i, url] of post.mediaUrls.slice(0, 10).entries()) children.push((await postJson(graph(`${ig}/media?access_token=${t}`), { image_url: url, is_carousel_item: true, ...(i === 0 && userTags ? { user_tags: userTags } : {}) })).id);
+    creation = (await postJson(graph(`${ig}/media?access_token=${t}`), { media_type: "CAROUSEL", children: children.join(","), caption: post.caption, ...extra })).id;
   }
   const res = await postJson(graph(`${ig}/media_publish?access_token=${t}`), { creation_id: creation });
-  return { externalId: res.id };
+  const link: any = await fetch(graph(`${res.id}?fields=permalink&access_token=${t}`)).then((r) => r.json()).catch(() => ({}));
+  return { externalId: res.id, url: link.permalink };
 }
 
 export const instagram: ChannelAdapter = {
@@ -94,6 +159,10 @@ export const instagram: ChannelAdapter = {
     await postJson(graph(`${commentId}?access_token=${encodeURIComponent(token(channel))}`), undefined, {}, "DELETE");
   },
   publishPost: publishInstagram,
+  async commentOnPost(channel, mediaId, text) {
+    const res = await postJson(graph(`${mediaId}/comments?access_token=${encodeURIComponent(token(channel))}`), { message: text });
+    return { externalId: res.id };
+  },
 };
 
 export const whatsapp: ChannelAdapter = {

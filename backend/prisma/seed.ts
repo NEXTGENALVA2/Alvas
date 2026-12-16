@@ -10,6 +10,8 @@ import { detectLang } from "../src/lib/lang.ts";
 import type { ChannelType, OrderStatus, SenderType } from "../src/generated/prisma/enums.ts";
 import { RULE_TEMPLATES } from "../src/services/automation.ts";
 import { LANDING } from "../src/sites/templates.ts";
+import { createPayroll, payPayslip, postRecurringCosts, prevMonth, thisMonth } from "../src/services/payroll.ts";
+import { ensureDefaultTags } from "../src/services/tags.ts";
 
 /** Free stock photos (Unsplash) so the demo website and POS have pictures. */
 const PRODUCT_IMAGES: Record<string, string[]> = {
@@ -70,9 +72,23 @@ async function main() {
     ["whatsapp", "WHATSAPP", "+880 1700-000900", "demo_wa_1001"],
     ["telegram", "TELEGRAM", "@ExampleGadgetBot", "demo_tg_1001"],
     ["web", "WEB", "examplegadget.com.bd", "demo_web_1001"],
+    // A shop often runs more than one page and number: a second Facebook page, a wholesale WhatsApp, TikTok and YouTube.
+    ["messenger2", "MESSENGER", "Example Gadget Outlet", "demo_page_1002"],
+    ["whatsapp2", "WHATSAPP", "+880 1700-000901 (Wholesale)", "demo_wa_1002"],
+    ["tiktok", "TIKTOK", "@examplegadget.bd", "demo_tt_1001"],
+    ["youtube", "YOUTUBE", "Example Gadget House", "demo_yt_1001"],
+    // Posting-only platforms, as demos: X, LinkedIn page and a Pinterest account with its boards.
+    ["x", "X", "@examplegadgetbd", "demo_x_1001"],
+    ["linkedin", "LINKEDIN", "Example Gadget Ltd", "urn:li:organization:1001"],
+    ["pinterest", "PINTEREST", "examplegadget", "demo_pin_1001"],
   ] as const) {
+    const posting = ["TIKTOK", "YOUTUBE", "X", "LINKEDIN", "PINTEREST"].includes(type);
+    const settings =
+      type === "TELEGRAM" ? { postChatId: "@examplegadgetbd" }
+      : type === "PINTEREST" ? { demo: true, boardId: "demo_board_1", boards: [{ value: "demo_board_1", label: "Shop products" }, { value: "demo_board_2", label: "Offers" }] }
+      : posting || key.endsWith("2") ? { demo: true } : undefined;
     const c = await prisma.channel.create({
-      data: { workspaceId: W, type, name, externalId, accessTokenEnc: type === "WEB" ? null : encrypt("demo-token"), secretEnc: type === "TELEGRAM" ? encrypt("demo-secret") : null, publicKey: type === "WEB" ? "wk_demo_example_gadget" : null },
+      data: { workspaceId: W, type, name, externalId, accessTokenEnc: type === "WEB" ? null : encrypt("demo-token"), secretEnc: type === "TELEGRAM" ? encrypt("demo-secret") : null, publicKey: type === "WEB" ? "wk_demo_example_gadget" : null, settings },
     });
     channels[key] = { id: c.id, type };
   }
@@ -97,11 +113,11 @@ async function main() {
   // ---- conversations ----
   type M = { from: SenderType; text: string; at: Date; latency?: number; by?: string; ad?: string };
   const convs: {
-    key: string; name: string; channel: string; label: "CUSTOMER" | "LEAD" | "ORDER"; unread: number; awaiting: boolean; ai: boolean; window?: number | "closed";
+    key: string; name: string; channel: string; label: "CUSTOMER" | "LEAD" | "ORDER"; tags?: string[]; unread: number; awaiting: boolean; ai: boolean; window?: number | "closed";
     contact: { phone?: string; source: string; first: Date; address: string }; insight: string; handoff?: string; messages: M[];
   }[] = [
     {
-      key: "c1", name: "Rafiqul Islam", channel: "messenger", label: "ORDER", unread: 0, awaiting: false, ai: true,
+      key: "c1", tags: ["Order placed"], name: "Rafiqul Islam", channel: "messenger", label: "ORDER", unread: 0, awaiting: false, ai: true,
       contact: { phone: "01700-000142", source: "Facebook ad, power bank", first: today("10:31"), address: "House 12, Road 5, Mirpur 10, Dhaka" },
       insight: "Bought within 11 minutes of asking the price. Prefers Bangla and cash on delivery. Likely to come back for a cable or a charger.",
       messages: [
@@ -114,7 +130,7 @@ async function main() {
       ],
     },
     {
-      key: "c2", name: "Nusrat Jahan", channel: "instagram", label: "LEAD", unread: 2, awaiting: false, ai: true,
+      key: "c2", tags: ["Price asked", "Follow up"], name: "Nusrat Jahan", channel: "instagram", label: "LEAD", unread: 2, awaiting: false, ai: true,
       contact: { source: "Instagram post, earbuds", first: today("10:20"), address: "Dhanmondi, Dhaka" },
       insight: "Comparing colours before buying. Asked twice about warranty. A short reply with the white stock count may close it.",
       messages: [
@@ -134,7 +150,7 @@ async function main() {
       ],
     },
     {
-      key: "c4", name: "Sadia Rahman", channel: "telegram", label: "CUSTOMER", unread: 0, awaiting: true, ai: false, handoff: "complaint about a faulty product",
+      key: "c4", tags: ["Complaint"], name: "Sadia Rahman", channel: "telegram", label: "CUSTOMER", unread: 0, awaiting: true, ai: false, handoff: "complaint about a faulty product",
       contact: { phone: "01700-000561", source: "Telegram", first: new Date(now - 8 * 86400_000), address: "Uttara Sector 7, Dhaka" },
       insight: "Reports the 65W charger stopped working after 6 days. Within the 7-day replacement window. Handled by a person, not the AI.",
       messages: [
@@ -154,7 +170,7 @@ async function main() {
       ],
     },
     {
-      key: "c6", name: "Mahmudul Hasan", channel: "messenger", label: "LEAD", unread: 1, awaiting: true, ai: true, handoff: "bulk discounts are not allowed for the AI",
+      key: "c6", tags: ["Wholesale", "Follow up"], name: "Mahmudul Hasan", channel: "messenger", label: "LEAD", unread: 1, awaiting: true, ai: true, handoff: "bulk discounts are not allowed for the AI",
       contact: { phone: "01700-000815", source: "Facebook page", first: today("20:14", 1), address: "Khulna" },
       insight: "Asking for a bulk price on 50 cables. Bulk pricing is not in the AI's rules, so it waits for a person.",
       messages: [
@@ -163,7 +179,7 @@ async function main() {
       ],
     },
     {
-      key: "c7", name: "Farzana Akter", channel: "instagram", label: "CUSTOMER", unread: 0, awaiting: false, ai: true,
+      key: "c7", tags: ["VIP"], name: "Farzana Akter", channel: "instagram", label: "CUSTOMER", unread: 0, awaiting: false, ai: true,
       contact: { phone: "01700-000233", source: "Instagram", first: new Date(now - 12 * 86400_000), address: "Bashundhara R/A, Dhaka" },
       insight: "Happy with her last delivery. Good moment to ask for a review.",
       messages: [
@@ -195,7 +211,7 @@ async function main() {
     const windowExpiresAt = c.window === "closed" ? new Date(now - 3600_000) : typeof c.window === "number" ? new Date(now + c.window * 60_000) : null;
     const conv = await prisma.conversation.create({
       data: {
-        workspaceId: W, contactId: contact.id, channelId: ch.id, externalThreadId: externalUserId, label: c.label, aiActive: c.ai, awaitingHuman: c.awaiting, handoffReason: c.handoff,
+        workspaceId: W, contactId: contact.id, channelId: ch.id, externalThreadId: externalUserId, label: c.label, tags: c.tags ?? [], aiActive: c.ai, awaitingHuman: c.awaiting, handoffReason: c.handoff,
         unreadCount: c.unread, lastMessageAt: last.at, lastMessagePreview: last.text.slice(0, 140), windowExpiresAt,
         assigneeId: c.key === "c4" ? ayesha.id : c.key === "c3" ? rahat.id : null,
       },
@@ -235,7 +251,9 @@ async function main() {
     const steps = o.status === "RETURNED" ? [...flow.slice(0, 3), "RETURNED" as OrderStatus] : flow.slice(0, flow.indexOf(o.status) + 1);
     const created = await prisma.order.create({
       data: {
-        workspaceId: W, number: o.n, contactId, conversationId: o.conv ? convIds[o.conv] : null, channelType: o.ch, status: o.status, paymentMode: o.pay, customerName: o.who, phone: o.phone, address: o.address,
+        workspaceId: W, number: o.n, contactId, conversationId: o.conv ? convIds[o.conv] : null, channelType: o.ch,
+        origin: o.conv ? "chat" : o.ch === "WEB" ? "website" : o.n === 1041 ? "phone" : "comment",
+        links: o.conv ? { create: { workspaceId: W, conversationId: convIds[o.conv], reason: "placed", linkedById: o.by === "HUMAN" ? rahat.id : null, linkedByType: o.by } } : undefined, status: o.status, paymentMode: o.pay, customerName: o.who, phone: o.phone, address: o.address,
         subtotalPaisa: subtotal, deliveryChargePaisa: o.delivery * 100, totalPaisa: subtotal + o.delivery * 100, courierProvider: o.tracking ? "steadfast" : null,
         consignmentId: o.tracking ? `DEMO-${o.n}` : null, trackingCode: o.tracking ?? null, createdByType: o.by, createdById: o.by === "HUMAN" ? rahat.id : null, createdAt: o.at,
         courierFeePaisa: o.tracking ? (o.delivery === 60 ? 6000 : 11000) : 0,
@@ -249,6 +267,26 @@ async function main() {
         data: { workspaceId: W, conversationId: convIds[o.conv], direction: "OUT", senderType: "SYSTEM", type: "ORDER_CARD", text: `Order #${o.n} placed`, orderId: created.id, deliveryStatus: "SENT", createdAt: new Date(o.at.getTime() + 10_000) },
       });
     }
+  }
+
+  // ---- a website order, and the customer later asks in WhatsApp to cancel it: the chat is attached to the order ----
+  {
+    const placed = new Date(now - 20 * 3600_000), asked = today("11:05");
+    const conv = convIds.c8, contactId = contactIds["Arif Chowdhury"];
+    const o = await prisma.order.create({
+      data: {
+        workspaceId: W, number: 1043, contactId, conversationId: conv, channelType: "WEB", source: "STOREFRONT", origin: "website", status: "CONFIRMED", paymentMode: "COD", customerName: "Arif Chowdhury", phone: "01700-000604", address: "Rajshahi",
+        subtotalPaisa: 2 * 245000, deliveryChargePaisa: 12000, totalPaisa: 2 * 245000 + 12000, createdByType: "SYSTEM", createdAt: placed,
+        items: { create: [{ name: "Power bank 20000mAh, 22.5W", quantity: 2, unitPricePaisa: 245000, unitCostPaisa: 178000, productId: products["Power bank 20000mAh, 22.5W"] }] },
+        events: { create: [{ status: "CONFIRMED", actorType: "SYSTEM", note: "Placed on the website", createdAt: placed }, { status: "CONFIRMED", actorType: "HUMAN", actorId: rahat.id, note: "Chat attached: Wants to cancel. Ordered two by mistake, wants one", createdAt: asked }] },
+        links: { create: { workspaceId: W, conversationId: conv, reason: "cancel", note: "Ordered two by mistake, wants one", linkedById: rahat.id, linkedByType: "HUMAN", createdAt: asked } },
+      },
+    });
+    const ch = channels.whatsapp.id;
+    const text = "Bhai ami kal website e order korechilam #1043, bhul kore 2 ta power bank diye felechi. 1 ta cancel kora jabe?";
+    await prisma.message.create({ data: { workspaceId: W, conversationId: conv, channelId: ch, direction: "IN", senderType: "CUSTOMER", type: "TEXT", text, lang: detectLang(text), externalId: "seed_c8_cancel", deliveryStatus: "RECEIVED", createdAt: asked } });
+    await prisma.message.create({ data: { workspaceId: W, conversationId: conv, direction: "OUT", senderType: "SYSTEM", type: "ORDER_CARD", text: "Order #1043 attached", orderId: o.id, deliveryStatus: "SENT", meta: { linkReason: "cancel" }, createdAt: new Date(asked.getTime() + 60_000) } });
+    await prisma.conversation.update({ where: { id: conv }, data: { lastMessageAt: asked, lastMessagePreview: text.slice(0, 140), unreadCount: 1, tags: ["Cancel request"], label: "ORDER" } });
   }
 
   // ---- three months of past online orders, so reports and profit and loss have something to show ----
@@ -276,7 +314,9 @@ async function main() {
         const subtotal = items.reduce((n, i) => n + i.quantity * i.unitPricePaisa, 0);
         const delivery = inside ? 6000 : 12000;
         const status: OrderStatus = rnd() < 0.08 ? "RETURNED" : "DELIVERED";
-        orderRows.push({ id, workspaceId: W, number: num++, contactId: c.id, channelType: chs[Math.floor(rnd() * chs.length)], status, paymentMode: "COD", paymentStatus: status === "DELIVERED" ? "PAID" : "UNPAID", paidPaisa: status === "DELIVERED" ? subtotal + delivery : 0, customerName: c.name, phone: c.phone, address: c.address, subtotalPaisa: subtotal, deliveryChargePaisa: delivery, totalPaisa: subtotal + delivery, courierProvider: "steadfast", consignmentId: `HIST-${id.slice(0, 8)}`, trackingCode: `SF-H-${num}`, courierFeePaisa: inside ? 6000 : 11000, createdByType: rnd() < 0.7 ? "AI" : "HUMAN", createdAt: at });
+        const chType = chs[Math.floor(rnd() * chs.length)];
+        const r2 = rnd();
+        orderRows.push({ id, workspaceId: W, number: num++, contactId: c.id, channelType: chType, origin: chType === "WEB" ? "website" : r2 < 0.12 ? "phone" : r2 < 0.22 ? "comment" : "chat", status, paymentMode: "COD", paymentStatus: status === "DELIVERED" ? "PAID" : "UNPAID", paidPaisa: status === "DELIVERED" ? subtotal + delivery : 0, customerName: c.name, phone: c.phone, address: c.address, subtotalPaisa: subtotal, deliveryChargePaisa: delivery, totalPaisa: subtotal + delivery, courierProvider: "steadfast", consignmentId: `HIST-${id.slice(0, 8)}`, trackingCode: `SF-H-${num}`, courierFeePaisa: inside ? 6000 : 11000, createdByType: rnd() < 0.7 ? "AI" : "HUMAN", createdAt: at });
         itemRows.push(...items);
         eventRows.push({ orderId: id, status: "CONFIRMED", actorType: "AI", note: "Order placed", createdAt: at }, { orderId: id, status, actorType: "SYSTEM", note: status === "RETURNED" ? "Steadfast: returned" : "Steadfast: delivered", createdAt: new Date(at.getTime() + 2 * 86400_000) });
       }
@@ -297,6 +337,9 @@ async function main() {
         ["Rumana Akter", "Chattogram e delivery hobe?", "Delivery", "Ji, Chattogram e 2 theke 3 dine pouche jabe. Details inbox e dilam.", "REPLIED", today("10:05")],
         ["Promo Deals BD", "Earn ৳50,000 per month from home, click the link in our bio!!", "Spam", null, "HIDDEN", today("09:58")],
         ["Sabbir Rahman", "2 ta nile discount ache?", "Order intent", null, "REVIEW", today("09:44")],
+        ["Monir Hossain", "আমার নাম্বার ০১৭১১২২৩৩৪৪ কল দেন, ২টা লাগবে", "Phone number", null, "HIDDEN", today("09:31")],
+        ["Gadget Point BD", "আরো কম দামে পেতে আমাদের পেজে আসুন www.example-shop.com", "Link", null, "HIDDEN", today("09:20")],
+        ["Shakil Ahmed", "@Rahim @Karim", "Tag only", null, "REPLIED", today("09:12")],
       ],
     },
     {
@@ -311,9 +354,10 @@ async function main() {
   for (const p of posts) {
     const media = p.ch === "messenger" ? PRODUCT_IMAGES["PB-20K"][0] : PRODUCT_IMAGES["TWS-PRO"][1];
     const post = await prisma.post.create({ data: { workspaceId: W, channelId: channels[p.ch].id, externalId: `demo_post_${k}`, title: p.title, caption: p.title, mediaUrl: media, postedAt: p.at, reach: 3200 + k * 410, likes: 180 + k * 23, shares: 14 + k } });
+    const why: Record<string, string> = { Spam: "Spam: promotes another page or offer", "Phone number": "Phone number 01711223344 hidden, saved as a lead", Link: "Link to another site", "Tag only": "Only tags friends: no reply needed", Troll: "Complaint or accusation: a person should answer" };
     for (const [name, text, category, reply, state, at] of p.comments) {
       await prisma.comment.create({
-        data: { workspaceId: W, postId: post.id, externalId: `demo_comment_${k++}`, authorName: name, text, lang: detectLang(text), category, reply, state, repliedBy: reply ? "AI" : null, repliedAt: reply ? at : null, confidence: 0.9, createdAt: at },
+        data: { workspaceId: W, postId: post.id, externalId: `demo_comment_${k++}`, authorName: name, text, lang: detectLang(text), category, reply, state, filterReason: why[category] ?? null, repliedBy: reply ? "AI" : category === "Tag only" ? "SYSTEM" : null, repliedAt: reply ? at : null, confidence: 0.9, createdAt: at },
       });
     }
   }
@@ -437,13 +481,37 @@ Power bank 20000mAh: 1-year warranty. GaN charger 65W: 1-year warranty. Smart wa
   for (const at of [lastMonth, firstOfMonth]) {
     await prisma.expense.createMany({
       data: [
-        { workspaceId: W, category: "Rent", amountPaisa: 2500000, note: "Shop rent, Motalib Plaza", spentAt: at, createdById: ayesha.id },
-        { workspaceId: W, category: "Salary", amountPaisa: 4500000, note: "Two staff", spentAt: new Date(at.getTime() + 86400_000), createdById: ayesha.id },
         { workspaceId: W, category: "Packaging", amountPaisa: 350000, note: "Boxes and bubble wrap", spentAt: new Date(at.getTime() + 3 * 86400_000), createdById: ayesha.id },
-        { workspaceId: W, category: "Utilities", amountPaisa: 420000, note: "Electricity and internet", spentAt: new Date(at.getTime() + 4 * 86400_000), createdById: ayesha.id },
+        { workspaceId: W, category: "Utilities", amountPaisa: 270000, note: "Electricity bill", spentAt: new Date(at.getTime() + 4 * 86400_000), createdById: ayesha.id },
       ],
     });
   }
+  // Rent, internet and software come in every month by themselves (monthly bills); salaries come from payroll.
+  const startMonth = prevMonth(prevMonth(thisMonth(ws.timezone)));
+  await prisma.recurringCost.createMany({
+    data: [
+      { workspaceId: W, name: "Shop rent", category: "Rent", amountPaisa: 2500000, dayOfMonth: 1, startMonth, vendor: "Motalib Plaza" },
+      { workspaceId: W, name: "Internet", category: "Utilities", amountPaisa: 150000, dayOfMonth: 5, startMonth, vendor: "Link3" },
+      { workspaceId: W, name: "Dakghor Growth plan", category: "Software", amountPaisa: 249000, dayOfMonth: 10, startMonth },
+    ],
+  });
+  await postRecurringCosts(W);
+
+  // ---- team and payroll: last month is paid, this month is left for you to make ----
+  const joined = new Date(now - 200 * 86400_000);
+  await prisma.employee.createMany({
+    data: [
+      { workspaceId: W, name: "Rahat Hossain", title: "Customer care", department: "Sales", userId: rahat.id, phone: "01700-000701", joinedAt: joined, salaryType: "monthly", baseSalaryPaisa: 1800000, allowancePaisa: 150000, commissionPerOrderPaisa: 2000, payMethod: "bkash", payAccount: "01700-000701" },
+      { workspaceId: W, name: "Mitu Das", title: "Customer care", department: "Sales", userId: users[2].id, phone: "01700-000702", joinedAt: joined, salaryType: "monthly", baseSalaryPaisa: 1600000, allowancePaisa: 100000, commissionPerOrderPaisa: 2000, payMethod: "nagad", payAccount: "01700-000702" },
+      { workspaceId: W, name: "Jamal Uddin", title: "Packing and delivery", department: "Warehouse", phone: "01700-000703", joinedAt: joined, salaryType: "daily", baseSalaryPaisa: 70000, payMethod: "cash" },
+    ],
+  });
+  const jamal = await prisma.employee.findFirstOrThrow({ where: { workspaceId: W, name: "Jamal Uddin" } });
+  const run = await createPayroll(W, prevMonth(thisMonth(ws.timezone)), ayesha.id, 26);
+  await prisma.payrollRun.update({ where: { id: run.id }, data: { status: "approved" } });
+  for (const slip of await prisma.payslip.findMany({ where: { runId: run.id } })) await payPayslip(W, slip.id, undefined, ayesha.id);
+  // An advance given this month, taken back from this month's salary.
+  await prisma.salaryAdvance.create({ data: { workspaceId: W, employeeId: jamal.id, amountPaisa: 200000, givenAt: new Date(now - 3 * 86400_000), note: "Eid" } });
 
   // A published website from the gadget template, with pictures, a landing page and some visits.
   const t = templateOf("gadget");
@@ -481,15 +549,17 @@ Power bank 20000mAh: 1-year warranty. GaN charger 65W: 1-year warranty. Smart wa
   }
   const fb = channels.messenger.id, ig = channels.instagram.id;
   const at = (days: number, hh: number) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hh, 0, 0, 0); return d; };
-  const planned: { caption: string; media: string[]; ch: string[]; status: string; when: Date; sku?: string }[] = [
+  const planned: { caption: string; media: string[]; ch: string[]; status: string; when: Date; sku?: string; reel?: boolean }[] = [
     { caption: "⚡ GaN 65W charger is back! Laptop, phone and earbuds at once.\n💰 ৳1,650 · Cash on delivery\n📩 Comment “price” for details", media: PRODUCT_IMAGES["GAN-65"], ch: [fb, ig], status: "SCHEDULED", when: at(1, 21), sku: "GAN-65" },
     { caption: "Weekend deal: power bank + cable for ৳2,650 🔋\nOnly this Friday and Saturday.", media: [PRODUCT_IMAGES["PB-20K"][1]], ch: [fb], status: "SCHEDULED", when: at(3, 20), sku: "PB-20K" },
     { caption: "Smart watch S2 is coming back next week ⌚ Comment “notify” and we will message you first.", media: [PRODUCT_IMAGES["WCH-S2"][0]], ch: [fb, ig], status: "SCHEDULED", when: at(6, 13), sku: "WCH-S2" },
+    { caption: "65W GaN charger: laptop + phone + earbuds, all at once ⚡ Watch the test.", media: [], ch: [ig, channels.tiktok.id, channels.youtube.id, channels.messenger2.id], status: "SCHEDULED", when: at(2, 20), sku: "GAN-65", reel: true },
     { caption: "Customer review of the week ❤️ “Delivered next day, well packed.” Thank you Nusrat!", media: [], ch: [fb], status: "DRAFT", when: at(0, 0) },
   ];
   for (const p of planned) {
     const productId = p.sku ? products[Object.keys(products).find((n) => n.includes(p.sku === "GAN-65" ? "GaN" : p.sku === "PB-20K" ? "Power bank" : "Smart watch"))!] : null;
-    await prisma.scheduledPost.create({ data: { workspaceId: W, caption: p.caption, mediaUrls: p.media, channelIds: p.ch, productId, status: p.status, scheduledAt: p.status === "SCHEDULED" ? p.when : null, createdById: ayesha.id } });
+    const reel = p.reel ? { format: "reel", videoUrl: "https://videos.example.com/gan65-test.mp4", collaborators: ["@techreview.bd"], mentions: ["@ankerbangladesh"], firstComment: "Order: inbox us or WhatsApp 01700-000900. Cash on delivery 🚚", perChannel: { [channels.tiktok.id]: { caption: "65W GaN test ⚡ #gadget #charger #bangladesh" } } } : {};
+    await prisma.scheduledPost.create({ data: { workspaceId: W, caption: p.caption, mediaUrls: p.media, channelIds: p.ch, productId, status: p.status, scheduledAt: p.status === "SCHEDULED" ? p.when : null, createdById: ayesha.id, ...reel } });
   }
   // Two posts that already went out through the planner, so the calendar has history.
   for (const [i, days] of [[0, -2], [1, -5]] as const) {
@@ -504,6 +574,7 @@ Power bank 20000mAh: 1-year warranty. GaN charger 65W: 1-year warranty. Smart wa
     await prisma.scheduledPost.update({ where: { id: sp.id }, data: { results } });
   }
 
+  await ensureDefaultTags(W);
   console.log(`Seeded "${ws.name}" (workspace id ${W}). Sign in as ayesha@example.com / password123`);
   console.log(`Website: /s/example-gadget`);
 }

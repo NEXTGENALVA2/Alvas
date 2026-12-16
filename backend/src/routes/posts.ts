@@ -9,6 +9,10 @@ import { IdParam } from "./_shared.ts";
 import { ai } from "../ai/provider.ts";
 import { ingestComment } from "../services/comments.ts";
 import { PLACE, bestTimes, canPost, publishScheduledPost, serializeScheduled } from "../services/posts.ts";
+import { POST_RULES, postProblem } from "../channels/index.ts";
+import { PLATFORM } from "../channels/platforms.ts";
+
+type Media = { format: "post" | "reel" | "story"; mediaUrls: string[]; videoUrl?: string | null; caption?: string; link?: string | null; mentions?: string[]; collaborators?: string[]; perChannel?: Record<string, { caption?: string }> };
 
 const Url = z.string().trim().url().max(1000).refine((u) => /^https:\/\//i.test(u), "Use an https:// link");
 const PostBody = z.object({
@@ -17,6 +21,15 @@ const PostBody = z.object({
   link: Url.nullish(),
   channelIds: z.array(z.string()).max(20).default([]),
   productId: z.string().nullish(),
+  format: z.enum(["post", "reel", "story"]).default("post"),
+  videoUrl: Url.nullish(),
+  /** A different caption on some pages: { channelId: { caption } }. */
+  perChannel: z.record(z.string(), z.object({ caption: z.string().trim().max(5000).optional() })).default({}),
+  /** Instagram collab accounts (max 3). Mentioned on other platforms. */
+  collaborators: z.array(z.string().trim().min(1).max(60)).max(3).default([]),
+  /** Pages and people to tag. */
+  mentions: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
+  firstComment: z.string().trim().max(2000).nullish(),
   /** "draft" keeps it, "schedule" needs scheduledAt, "now" publishes straight away. */
   action: z.enum(["draft", "schedule", "now"]).default("draft"),
   scheduledAt: z.coerce.date().nullish(),
@@ -25,15 +38,30 @@ const PostBody = z.object({
 export default async function postRoutes(app: FastifyInstance) {
   const r = app.withTypeProvider<ZodTypeProvider>();
 
-  async function checkChannels(workspaceId: string, ids: string[], media: string[], need: boolean) {
+  /** Every page picked can take this post, or a clear reason which one cannot. Drafts are only checked for pages that exist. */
+  async function checkChannels(workspaceId: string, ids: string[], media: Media, need: boolean) {
     if (need && !ids.length) throw badRequest("Pick at least one page to post to");
     const rows = await prisma.channel.findMany({ where: { id: { in: ids }, workspaceId } });
     if (rows.length !== ids.length) throw badRequest("One of the pages is not connected to this workspace");
     for (const c of rows) {
       if (!canPost(c)) throw badRequest(`${c.name} (${PLACE[c.type] ?? c.type}) cannot publish posts`);
-      if (c.type === "INSTAGRAM" && need && !media.length) throw badRequest("Instagram needs at least one picture");
+      const caption = media.caption === undefined ? undefined : (media.perChannel?.[c.id]?.caption ?? "").trim() || media.caption;
+      const problem = need ? postProblem(c.type, { ...media, caption }, (c.settings as Record<string, unknown>) ?? {}) : null;
+      if (problem) throw badRequest(`${c.name}: ${problem}`);
     }
   }
+  type Cur = { format: string; mediaUrls: string[]; videoUrl: string | null; caption: string; link: string | null; mentions: string[]; collaborators: string[]; perChannel: unknown };
+  type In = { format?: string; mediaUrls?: string[]; videoUrl?: string | null; caption?: string; link?: string | null; mentions?: string[]; collaborators?: string[]; perChannel?: Record<string, { caption?: string }> };
+  const mediaOf = (b: In, cur?: Cur): Media => ({
+    format: (b.format ?? cur?.format ?? "post") as Media["format"],
+    mediaUrls: b.mediaUrls ?? cur?.mediaUrls ?? [],
+    videoUrl: b.videoUrl === undefined ? (cur?.videoUrl ?? null) : b.videoUrl,
+    caption: b.caption ?? cur?.caption,
+    link: b.link === undefined ? (cur?.link ?? null) : b.link,
+    mentions: b.mentions ?? cur?.mentions ?? [],
+    collaborators: b.collaborators ?? cur?.collaborators ?? [],
+    perChannel: b.perChannel ?? ((cur?.perChannel as Media["perChannel"]) || {}),
+  });
   function when(action: string, at: Date | null | undefined) {
     if (action !== "schedule") return null;
     if (!at) throw badRequest("Pick a date and time");
@@ -44,7 +72,19 @@ export default async function postRoutes(app: FastifyInstance) {
 
   r.get("/posts/channels", { onRequest: [app.member()], schema: { tags: ["posts"] } }, async (req) => {
     const rows = await prisma.channel.findMany({ where: { workspaceId: req.ctx.workspaceId }, orderBy: { createdAt: "asc" } });
-    return rows.map((c) => ({ id: c.id, type: c.type, name: c.name, place: PLACE[c.type] ?? c.type, canPost: canPost(c), needsPicture: c.type === "INSTAGRAM", note: c.type === "TELEGRAM" && !(c.settings as any)?.postChatId ? "Set the Telegram channel to post to in Settings" : null }));
+    return rows.map((c) => {
+      const rule = POST_RULES[c.type];
+      const p = PLATFORM[c.type];
+      const missing = (rule?.requires ?? []).find((q) => !(c.settings as any)?.[q.setting]);
+      return {
+        id: c.id, type: c.type, name: c.name, place: PLACE[c.type] ?? c.type, platform: p?.label ?? c.type, short: p?.short ?? "·", color: p?.color ?? "gray", group: p?.plural ?? c.type,
+        canPost: canPost(c) && !missing, status: c.status,
+        needsPicture: rule?.needs === "media" || rule?.needs === "image", needsVideo: rule?.needs === "video",
+        formats: rule?.formats ?? [], collab: rule?.collab ?? false, firstComment: rule?.firstComment ?? false,
+        maxChars: rule?.maxChars ?? null, maxCharsWithMedia: rule?.maxCharsWithMedia ?? null, maxImages: rule?.maxImages ?? 0, video: rule?.video ?? false, needs: rule?.needs ?? null, title: !!rule?.title,
+        note: missing ? missing.message : c.status === "NEEDS_RECONNECT" ? "The login expired: reconnect it in Channels" : null,
+      };
+    });
   });
 
   r.get(
@@ -75,10 +115,14 @@ export default async function postRoutes(app: FastifyInstance) {
 
   r.post("/posts/scheduled", { onRequest: [app.member("AGENT")], schema: { tags: ["posts"], body: PostBody } }, async (req, reply) => {
     const b = req.body;
-    await checkChannels(req.ctx.workspaceId, b.channelIds, b.mediaUrls, b.action !== "draft");
+    await checkChannels(req.ctx.workspaceId, b.channelIds, mediaOf(b), b.action !== "draft");
     const scheduledAt = when(b.action, b.scheduledAt);
     const row = await prisma.scheduledPost.create({
-      data: { workspaceId: req.ctx.workspaceId, caption: b.caption, mediaUrls: b.mediaUrls, link: b.link ?? null, channelIds: b.channelIds, productId: b.productId ?? null, status: b.action === "schedule" ? "SCHEDULED" : "DRAFT", scheduledAt, createdById: req.ctx.userId },
+      data: {
+        workspaceId: req.ctx.workspaceId, caption: b.caption, mediaUrls: b.mediaUrls, link: b.link ?? null, channelIds: b.channelIds, productId: b.productId ?? null,
+        format: b.format, videoUrl: b.videoUrl ?? null, perChannel: b.perChannel, collaborators: b.collaborators, mentions: b.mentions, firstComment: b.firstComment ?? null,
+        status: b.action === "schedule" ? "SCHEDULED" : "DRAFT", scheduledAt, createdById: req.ctx.userId,
+      },
     });
     const out = b.action === "now" ? await publishScheduledPost(row.id) : row;
     return reply.code(201).send(serializeScheduled(out!));
@@ -91,12 +135,16 @@ export default async function postRoutes(app: FastifyInstance) {
     const b = req.body;
     const action = b.action ?? (cur.status === "SCHEDULED" ? "schedule" : "draft");
     const channelIds = b.channelIds ?? cur.channelIds;
-    const mediaUrls = b.mediaUrls ?? cur.mediaUrls;
-    await checkChannels(req.ctx.workspaceId, channelIds, mediaUrls, action !== "draft");
+    const media = mediaOf(b, cur);
+    await checkChannels(req.ctx.workspaceId, channelIds, media, action !== "draft");
     const scheduledAt = when(action, b.scheduledAt === undefined ? cur.scheduledAt : b.scheduledAt);
     const row = await prisma.scheduledPost.update({
       where: { id: cur.id },
-      data: { caption: b.caption ?? cur.caption, mediaUrls, link: b.link === undefined ? cur.link : b.link, channelIds, productId: b.productId === undefined ? cur.productId : b.productId, status: action === "schedule" ? "SCHEDULED" : cur.status === "SCHEDULED" ? "DRAFT" : cur.status, scheduledAt },
+      data: {
+        caption: b.caption ?? cur.caption, mediaUrls: media.mediaUrls, link: b.link === undefined ? cur.link : b.link, channelIds, productId: b.productId === undefined ? cur.productId : b.productId,
+        format: media.format, videoUrl: media.videoUrl, perChannel: b.perChannel ?? undefined, collaborators: b.collaborators ?? undefined, mentions: b.mentions ?? undefined, firstComment: b.firstComment === undefined ? undefined : b.firstComment,
+        status: action === "schedule" ? "SCHEDULED" : cur.status === "SCHEDULED" ? "DRAFT" : cur.status, scheduledAt,
+      },
     });
     const out = action === "now" ? await publishScheduledPost(row.id) : row;
     return serializeScheduled(out!);
@@ -105,14 +153,14 @@ export default async function postRoutes(app: FastifyInstance) {
   r.post("/posts/scheduled/:id/publish", { onRequest: [app.member("AGENT")], schema: { tags: ["posts"], params: IdParam } }, async (req) => {
     const cur = await prisma.scheduledPost.findFirst({ where: { id: req.params.id, workspaceId: req.ctx.workspaceId } });
     if (!cur) throw notFound("Post");
-    await checkChannels(req.ctx.workspaceId, cur.channelIds, cur.mediaUrls, true);
+    await checkChannels(req.ctx.workspaceId, cur.channelIds, mediaOf({}, cur), true);
     return serializeScheduled((await publishScheduledPost(cur.id))!);
   });
 
   r.post("/posts/scheduled/:id/duplicate", { onRequest: [app.member("AGENT")], schema: { tags: ["posts"], params: IdParam } }, async (req, reply) => {
     const cur = await prisma.scheduledPost.findFirst({ where: { id: req.params.id, workspaceId: req.ctx.workspaceId } });
     if (!cur) throw notFound("Post");
-    const row = await prisma.scheduledPost.create({ data: { workspaceId: cur.workspaceId, caption: cur.caption, mediaUrls: cur.mediaUrls, link: cur.link, channelIds: cur.channelIds, productId: cur.productId, status: "DRAFT", createdById: req.ctx.userId } });
+    const row = await prisma.scheduledPost.create({ data: { workspaceId: cur.workspaceId, caption: cur.caption, mediaUrls: cur.mediaUrls, link: cur.link, channelIds: cur.channelIds, productId: cur.productId, format: cur.format, videoUrl: cur.videoUrl, perChannel: cur.perChannel ?? {}, collaborators: cur.collaborators, mentions: cur.mentions, firstComment: cur.firstComment, status: "DRAFT", createdById: req.ctx.userId } });
     return reply.code(201).send(serializeScheduled(row));
   });
 

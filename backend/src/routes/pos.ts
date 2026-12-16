@@ -4,7 +4,7 @@ import { z } from "zod";
 import { prisma } from "../lib/prisma.ts";
 import { notFound } from "../lib/errors.ts";
 import { formatMoney } from "../lib/money.ts";
-import { getOrder, serializeOrder } from "../services/orders.ts";
+import { getOrder, orderInclude, serializeOrder } from "../services/orders.ts";
 import { closeShift, COUNTER_METHODS, currentShift, openShift, ringUp, shiftSummary } from "../services/pos.ts";
 import { IdParam } from "./_shared.ts";
 
@@ -66,7 +66,7 @@ export default async function posRoutes(app: FastifyInstance) {
   r.get("/pos/sales", { onRequest: [app.member("AGENT")], schema: { tags: ["pos"], querystring: z.object({ shiftId: z.string().optional(), limit: z.coerce.number().min(1).max(200).default(50) }) } }, async (req) => {
     const rows = await prisma.order.findMany({
       where: { workspaceId: req.ctx.workspaceId, source: "POS", deletedAt: null, ...(req.query.shiftId ? { shiftId: req.query.shiftId } : {}) },
-      include: { items: true, events: { orderBy: { createdAt: "asc" } }, payments: { orderBy: { createdAt: "asc" } } },
+      include: orderInclude,
       orderBy: { createdAt: "desc" },
       take: req.query.limit,
     });
