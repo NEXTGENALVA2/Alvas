@@ -29,6 +29,10 @@ const schema = z.object({
   ANTHROPIC_API_KEY: z.string().optional(),
   AI_MODEL: z.string().default("claude-opus-5-5"),
   AI_EFFORT: z.enum(["low", "medium", "high"]).default("low"),
+  // Voice message transcription (speech to text). Claude can't hear audio, so this uses OpenAI or Deepgram.
+  OPENAI_API_KEY: z.string().optional(),
+  TRANSCRIBE_MODEL: z.string().default("gpt-4o-transcribe"),
+  DEEPGRAM_API_KEY: z.string().optional(),
 
   // Channels
   META_APP_SECRET: z.string().optional(),

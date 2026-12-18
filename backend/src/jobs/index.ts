@@ -76,6 +76,9 @@ export function registerJobs() {
   });
   registerHandler("posts", async () => {
     await runDuePosts();
+    // Automatic order confirmation calls ride the same one-minute beat.
+    const { runDueAutoCalls } = await import("../services/autocall.ts");
+    await runDueAutoCalls();
   });
 }
 

@@ -240,7 +240,7 @@ export function parseMetaWebhook(body: any): InboundEvent[] {
             threadId: m.from,
             sender: { externalUserId: m.from, name: names.get(m.from), phone: m.from },
             text: m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title,
-            attachments: ["image", "audio", "document", "video"].includes(m.type) ? [{ type: m.type }] : [],
+            attachments: ["image", "audio", "document", "video"].includes(m.type) ? [{ type: m.type, id: m[m.type]?.id, mime: m[m.type]?.mime_type }] : [],
             referral: m.referral ? { source: "ad", adId: m.referral.source_id, adTitle: m.referral.headline } : undefined,
             timestamp: Number(m.timestamp) * 1000,
             replyWindowHours: 24,

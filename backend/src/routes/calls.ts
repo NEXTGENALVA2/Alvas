@@ -9,13 +9,15 @@ import { phoneProviders } from "../telephony/registry.ts";
 import { credsOf, defaultIntegration, integrationView } from "../services/integrations.ts";
 import { agentIdentity, contactByPhone, logIncoming, serializeCall, updateCallStatus, userIdFromIdentity } from "../services/calls.ts";
 import { IdParam } from "./_shared.ts";
+import { autoCallStatus, handleDigit, placeConfirmCall, startTwiml } from "../services/autocall.ts";
 import type { Prisma } from "../generated/prisma/client.ts";
 
 const FILTERS: Record<string, Prisma.CallWhereInput> = {
   all: {},
   missed: { status: { in: ["MISSED", "NO_ANSWER", "BUSY"] } },
   in: { direction: "IN" },
-  out: { direction: "OUT" },
+  out: { direction: "OUT", auto: false },
+  auto: { auto: true },
 };
 
 export default async function callRoutes(app: FastifyInstance) {
@@ -34,7 +36,7 @@ export default async function callRoutes(app: FastifyInstance) {
 
   r.get(
     "/calls",
-    { onRequest: [app.member()], schema: { tags: ["calls"], querystring: z.object({ f: z.enum(["all", "missed", "in", "out"]).default("all"), q: z.string().optional(), limit: z.coerce.number().min(1).max(200).default(50) }) } },
+    { onRequest: [app.member()], schema: { tags: ["calls"], querystring: z.object({ f: z.enum(["all", "missed", "in", "out", "auto"]).default("all"), q: z.string().optional(), limit: z.coerce.number().min(1).max(200).default(50) }) } },
     async (req) => {
       const ws = req.ctx.workspaceId;
       const q = req.query.q?.trim();
@@ -47,7 +49,14 @@ export default async function callRoutes(app: FastifyInstance) {
       const names = Object.fromEntries(members.map((m) => [m.user.id, m.user.name]));
       const since = new Date(Date.now() - 86400_000);
       const today = await prisma.call.groupBy({ by: ["status"], where: { workspaceId: ws, startedAt: { gte: since } }, _count: true });
-      return { items: rows.map((c) => ({ ...serializeCall(c), agentName: c.agentId ? (names[c.agentId] ?? null) : null })), counts: Object.fromEntries(counts), last24h: Object.fromEntries(today.map((t) => [t.status, t._count])) };
+      // Automatic confirmation calls show which order they were about.
+      const orderIds = [...new Set(rows.map((c) => c.orderId).filter((x): x is string => !!x))];
+      const orders = orderIds.length ? await prisma.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, number: true, status: true, customerName: true, totalPaisa: true } }) : [];
+      return {
+        items: rows.map((c) => ({ ...serializeCall(c), agentName: c.agentId ? (names[c.agentId] ?? null) : null, order: orders.find((o) => o.id === c.orderId) ?? null })),
+        counts: Object.fromEntries(counts),
+        last24h: Object.fromEntries(today.map((t) => [t.status, t._count])),
+      };
     },
   );
 
@@ -98,6 +107,22 @@ export default async function callRoutes(app: FastifyInstance) {
       return serializeCall(fresh);
     },
   );
+
+  /** Call the customer now to confirm an order by keypress. */
+  r.post("/orders/:id/confirm-call", { onRequest: [app.member("AGENT")], schema: { tags: ["calls"], params: IdParam } }, async (req, reply) => {
+    const call = await placeConfirmCall(req.ctx.workspaceId, req.params.id, { actorId: req.ctx.userId });
+    return reply.code(201).send(serializeCall(call));
+  });
+
+  /** Demo line: press a key as if you were the customer on an automatic call. */
+  r.post("/calls/:id/press", { onRequest: [app.member("AGENT")], schema: { tags: ["calls"], params: IdParam, body: z.object({ digit: z.string().regex(/^[0-9*#]$/) }) } }, async (req) => {
+    const call = await prisma.call.findFirst({ where: { id: req.params.id, workspaceId: req.ctx.workspaceId } });
+    if (!call) throw notFound("Call");
+    if (!call.auto || call.provider !== "demo") throw badRequest("Only automatic calls on the Demo line can be answered here");
+    if (!["RINGING", "IN_PROGRESS"].includes(call.status)) throw badRequest("This call has ended");
+    const res = await handleDigit(call.id, req.body.digit, { userId: req.ctx.userId });
+    return { outcome: res.outcome, call: serializeCall(await prisma.call.findUniqueOrThrow({ where: { id: call.id }, include: { contact: true } })) };
+  });
 
   /** Demo line only: pretend a customer is calling, so the ringing screen can be tried. */
   r.post("/calls/simulate-incoming", { onRequest: [app.member("AGENT")], schema: { tags: ["calls"], body: z.object({ phone: z.string().max(30).optional() }).nullish() } }, async (req, reply) => {
@@ -155,6 +180,23 @@ export async function voiceWebhookRoutes(app: FastifyInstance) {
     const out = p.connectOutgoing?.(creds, { to, callerId: creds.callerId, statusUrl: `${base(line.id)}/status`, record: creds.record === "yes" });
     if (!out) return reply.code(204).send();
     return reply.type(out.contentType).send(out.body);
+  });
+
+  // Automatic confirmation calls (Twilio): read the order, take the keypress, follow the call status.
+  app.post<{ Params: { integrationId: string; callId: string } }>("/webhooks/voice/:integrationId/auto/:callId/start", { schema: { tags: ["webhooks"], hide: true }, config: { rateLimit: false } }, async (req, reply) => {
+    await load(req);
+    return reply.type("text/xml").send(await startTwiml(req.params.callId));
+  });
+  app.post<{ Params: { integrationId: string; callId: string } }>("/webhooks/voice/:integrationId/auto/:callId/gather", { schema: { tags: ["webhooks"], hide: true }, config: { rateLimit: false } }, async (req, reply) => {
+    const { params } = await load(req);
+    const res = await handleDigit(req.params.callId, String(params.Digits ?? ""));
+    return reply.type("text/xml").send(res.twiml);
+  });
+  app.post<{ Params: { integrationId: string; callId: string } }>("/webhooks/voice/:integrationId/auto/:callId/status", { schema: { tags: ["webhooks"], hide: true }, config: { rateLimit: false } }, async (req, reply) => {
+    const { p, params } = await load(req);
+    const ev = p.parseStatus?.({ url: fullUrl(req), headers: req.headers, params });
+    if (ev) await autoCallStatus(req.params.callId, ev.status, ev.durationSec, params.AnsweredBy);
+    return reply.type("text/xml").send('<?xml version="1.0" encoding="UTF-8"?><Response/>');
   });
 
   app.post<{ Params: { integrationId: string } }>("/webhooks/voice/:integrationId/status", { schema: { tags: ["webhooks"], hide: true }, config: { rateLimit: false } }, async (req, reply) => {

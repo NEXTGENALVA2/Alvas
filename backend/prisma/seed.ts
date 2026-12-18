@@ -95,20 +95,66 @@ async function main() {
 
   const products: Record<string, string> = {};
   const costs: Record<string, number> = {};
+  const skuIds: Record<string, string> = {};
+  const skuInfo: Record<string, { name: string; pricePaisa: number }> = {};
+  // What making or buying one unit really costs, line by line (the product's cost is their sum).
+  const BREAKDOWN: Record<string, [string, number][]> = {
+    "PB-20K": [["Bought from supplier", 1600], ["Import duty and shipping", 120], ["Box and bubble wrap", 40], ["Warranty reserve", 20]],
+    "TWS-PRO": [["Bought from supplier", 1020], ["Import duty and shipping", 80], ["Box", 30], ["Warranty reserve", 20]],
+    "GAN-65": [["Bought from supplier", 930], ["Import duty and shipping", 70], ["Box", 30], ["Warranty reserve", 20]],
+    "CBL-C1": [["Bought from supplier", 135], ["Shipping", 15], ["Pouch", 10]],
+    "WCH-S2": [["Bought from supplier", 2100], ["Import duty and shipping", 180], ["Box", 40], ["Warranty reserve", 30]],
+  };
   for (const [sku, name, price, stock, cost, barcode, description] of [
     ["PB-20K", "Power bank 20000mAh, 22.5W", 2450, 38, 1780, "8941100000011", "20000mAh with 22.5W fast charging. Charges a phone about four times. 1-year warranty."],
     ["TWS-PRO", "Wireless earbuds Pro", 1850, 12, 1150, "8941100000028", "Noise cancelling earbuds with 30 hours of battery including the case. 6-month replacement warranty."],
-    ["GAN-65", "GaN charger 65W, 3 ports", 1650, 4, 1050, "8941100000035", "Charges a laptop, phone and earbuds at once. Small enough for a pocket."],
+    ["GAN-65", "GaN charger 65W, 3 ports", 1650, 12, 1050, "8941100000035", "Charges a laptop, phone and earbuds at once. Small enough for a pocket."],
     ["CBL-C1", "Type-C cable, 1 m braided", 350, 140, 160, "8941100000042", "Braided Type-C to Type-C, 60W."],
     ["WCH-S2", "Smart watch S2", 3200, 0, 2350, "8941100000059", "Heart rate, sleep and 14-day battery."],
   ] as const) {
     const images = PRODUCT_IMAGES[sku] ?? [];
-    const p = await prisma.product.create({ data: { workspaceId: W, sku, name, pricePaisa: price * 100, stock, costPaisa: cost * 100, barcode, description, images } });
+    const costBreakdown = BREAKDOWN[sku].map(([label, taka]) => ({ label, amountPaisa: taka * 100 }));
+    const p = await prisma.product.create({ data: { workspaceId: W, sku, name, pricePaisa: price * 100, stock, costPaisa: cost * 100, costBreakdown, barcode, description, images } });
     costs[name] = cost;
     products[name] = p.id;
+    skuIds[sku] = p.id;
+    skuInfo[sku] = { name, pricePaisa: price * 100 };
   }
   const earbuds = products["Wireless earbuds Pro"];
   await prisma.productVariant.createMany({ data: [{ productId: earbuds, name: "Black", stock: 0 }, { productId: earbuds, name: "White", stock: 12 }] });
+
+  // ---- outlets: the shop, a mall outlet and a warehouse, each product's stock split between them ----
+  // The levels add up to each product's total stock. Cables came in at the warehouse and ten went to the mall.
+  const locs = {
+    shop: await prisma.location.create({ data: { workspaceId: W, name: "Motalib Plaza shop", type: "outlet", address: "Motalib Plaza, Hatirpool, Dhaka", phone: "01700-000900", isDefault: true, sort: 0 } }),
+    mall: await prisma.location.create({ data: { workspaceId: W, name: "Bashundhara City outlet", type: "outlet", address: "Level 5, Bashundhara City, Dhaka", phone: "01700-000910", sort: 1 } }),
+    store: await prisma.location.create({ data: { workspaceId: W, name: "Tejgaon warehouse", type: "warehouse", address: "Tejgaon I/A, Dhaka", sort: 2 } }),
+  };
+  {
+    const split: Record<string, [number, number, number]> = { "PB-20K": [14, 8, 16], "TWS-PRO": [5, 3, 4], "GAN-65": [6, 3, 3], "CBL-C1": [40, 30, 70], "WCH-S2": [0, 0, 0] };
+    const opening: Record<string, [number, number, number]> = { "CBL-C1": [40, 20, 80] };
+    const where = [locs.shop, locs.mall, locs.store];
+    const opened = new Date(now - 30 * 86400_000);
+    const levelRows: { workspaceId: string; locationId: string; productId: string; variantKey: string; quantity: number }[] = [];
+    const moveRows: { workspaceId: string; productId: string; variantId?: string; locationId: string; kind: string; change: number; reason: string; actorId: string; createdAt: Date }[] = [];
+    for (const [sku, qty] of Object.entries(split)) {
+      const productId = skuIds[sku];
+      qty.forEach((q, i) => levelRows.push({ workspaceId: W, locationId: where[i].id, productId, variantKey: "", quantity: q }));
+      (opening[sku] ?? qty).forEach((q, i) => q && moveRows.push({ workspaceId: W, productId, locationId: where[i].id, kind: "in", change: q, reason: "Opening stock", actorId: ayesha.id, createdAt: opened }));
+    }
+    const sent = new Date(now - 7 * 86400_000);
+    moveRows.push(
+      { workspaceId: W, productId: skuIds["CBL-C1"], locationId: locs.store.id, kind: "transfer_out", change: -10, reason: "To Bashundhara City outlet", actorId: ayesha.id, createdAt: sent },
+      { workspaceId: W, productId: skuIds["CBL-C1"], locationId: locs.mall.id, kind: "transfer_in", change: 10, reason: "From Tejgaon warehouse", actorId: ayesha.id, createdAt: sent },
+    );
+    // Earbuds come in two colours: Black is sold out, White is split like the product.
+    for (const v of await prisma.productVariant.findMany({ where: { productId: earbuds } })) {
+      const qty = v.stock ? split["TWS-PRO"] : [0, 0, 0];
+      qty.forEach((q, i) => levelRows.push({ workspaceId: W, locationId: where[i].id, productId: earbuds, variantKey: v.id, quantity: q }));
+    }
+    await prisma.stockLevel.createMany({ data: levelRows });
+    await prisma.stockMove.createMany({ data: moveRows });
+  }
 
   // ---- conversations ----
   type M = { from: SenderType; text: string; at: Date; latency?: number; by?: string; ad?: string };
@@ -459,6 +505,100 @@ Power bank 20000mAh: 1-year warranty. GaN charger 65W: 1-year warranty. Smart wa
     });
   }
 
+  // ---- ads against sales: about two in five past orders came from a synced campaign ----
+  const campaigns = await prisma.adInsight.findMany({ where: { workspaceId: W }, distinct: ["provider", "campaignId"], select: { provider: true, campaignId: true, campaignName: true }, orderBy: { date: "desc" } });
+  {
+    const pool = (p: string) => campaigns.filter((c) => c.provider === p);
+    const [meta, tiktok, google] = [pool("meta"), pool("tiktok"), pool("google")];
+    const hist = await prisma.order.findMany({ where: { workspaceId: W, number: { lt: 1000 } }, select: { id: true, channelType: true }, orderBy: { createdAt: "asc" } });
+    const groups = new Map<string, { c: (typeof campaigns)[number]; ids: string[] }>();
+    hist.forEach((o, i) => {
+      if (i % 5 > 1) return;
+      const from = o.channelType === "WEB" ? (i % 2 ? google : meta) : o.channelType === "INSTAGRAM" && i % 3 === 0 ? tiktok : meta;
+      if (!from.length) return;
+      const c = from[i % from.length];
+      const key = `${c.provider}|${c.campaignId}`;
+      if (!groups.has(key)) groups.set(key, { c, ids: [] });
+      groups.get(key)!.ids.push(o.id);
+    });
+    for (const { c, ids } of groups.values()) await prisma.order.updateMany({ where: { id: { in: ids } }, data: { adProvider: c.provider, adCampaignId: c.campaignId, adCampaignName: c.campaignName } });
+  }
+
+  // ---- orders in every working status: new website orders, a possible duplicate, holds with a follow-up date,
+  //      confirmation calls, packing at the warehouse, an imported order, and after-sale work ----
+  const { createOrder, setOrderStatus } = await import("../src/services/orders.ts");
+  const { openExchange, updateExchange, createRefund, payRefund } = await import("../src/services/aftersale.ts");
+  {
+    const white = (await prisma.productVariant.findFirstOrThrow({ where: { productId: earbuds, name: "White" } })).id;
+    const item = (sku: string, quantity: number) => ({ productId: skuIds[sku], quantity, ...(sku === "TWS-PRO" ? { variantId: white } : {}) });
+    const dated: [string, Date][] = [];
+    const place = async (who: string, phone: string, address: string, minutesAgo: number, items: [string, number][], extra: Partial<Parameters<typeof createOrder>[0]>) => {
+      const known = await prisma.contact.findFirst({ where: { workspaceId: W, phone } });
+      const c = known ?? (await prisma.contact.create({ data: { workspaceId: W, name: who, phone, address, source: extra.source === "STOREFRONT" ? "Website" : extra.channelType === "INSTAGRAM" ? "Instagram" : extra.channelType === "WHATSAPP" ? "WhatsApp" : "Facebook page", firstContactAt: new Date(now - minutesAgo * 60_000) } }));
+      const o = await createOrder({ workspaceId: W, contactId: c.id, customerName: who, phone, address, items: items.map(([sku, q]) => item(sku, q)), actorType: "SYSTEM", ...extra });
+      dated.push([o.id, new Date(now - minutesAgo * 60_000)]);
+      return o;
+    };
+    const metaAd = campaigns.find((c) => c.provider === "meta");
+    const web = { source: "STOREFRONT" as const, status: "UNPROCESSED" as const, eventNote: "Placed on the website" };
+
+    // New on the website, nobody has looked yet. The first came from a Facebook ad, after an abandoned cart.
+    await place("Sabbir Rahman", "01711-300401", "Sector 7, Uttara, Dhaka", 25, [["TWS-PRO", 1]], { ...web, cartToken: "cart_demo_sabbir", ad: metaAd ? { provider: "meta", campaignId: metaAd.campaignId, campaignName: metaAd.campaignName } : null });
+    await place("Mahmuda Khatun", "01811-300402", "Khalishpur, Khulna", 50, [["PB-20K", 1], ["CBL-C1", 1]], web);
+    // The same phone ordered again ten minutes later: flagged as a possible duplicate of the one before.
+    await place("Mahmuda Khatun", "01811-300402", "Khalishpur, Khulna", 40, [["PB-20K", 1]], web);
+    // Taken from a Facebook comment, waiting for the customer to confirm. The first automatic call wasn't answered.
+    const pending = await place("Tahmid Hasan", "01911-300403", "Mirpur 2, Dhaka", 180, [["GAN-65", 1]], { channelType: "MESSENGER", origin: "comment", status: "PENDING", actorType: "HUMAN", actorId: rahat.id, eventNote: "Taken from a Facebook comment" });
+    // On hold, each with a reason and a day to look at it again.
+    const later = await place("Sharmin Nahar", "01611-300404", "Zindabazar, Sylhet", 26 * 60, [["TWS-PRO", 1]], { channelType: "INSTAGRAM", origin: "chat", status: "ON_HOLD", actorType: "HUMAN", actorId: users[2].id, eventNote: "Taken in an Instagram chat" });
+    await prisma.order.update({ where: { id: later.id }, data: { holdReason: "Wants it delivered after the 25th, when salary comes", followUpAt: new Date(now + 2 * 86400_000) } });
+    const advance = await place("Imran Kabir", "01511-300405", "Agrabad, Chattogram", 2 * 24 * 60, [["PB-20K", 3]], { channelType: "WHATSAPP", origin: "chat", status: "ON_HOLD", actorType: "HUMAN", actorId: rahat.id, eventNote: "Taken on WhatsApp" });
+    await prisma.order.update({ where: { id: advance.id }, data: { holdReason: "Three power banks outside Dhaka: waiting for the delivery charge by bKash first", followUpAt: new Date(now - 3600_000) } });
+    // Website orders the confirmation call settled: one pressed 1, one pressed 2.
+    const yes = await place("Rokeya Begum", "01311-300406", "Dhanmondi 27, Dhaka", 5 * 60, [["CBL-C1", 3]], web);
+    await setOrderStatus(W, yes.id, "CONFIRMED", { type: "SYSTEM" }, "Customer pressed 1 on the confirmation call (demo line)");
+    const no = await place("Liton Mia", "01811-300408", "Fatullah, Narayanganj", 6 * 60, [["TWS-PRO", 1]], web);
+    await setOrderStatus(W, no.id, "CANCELLED", { type: "SYSTEM" }, "Customer pressed 2 on the confirmation call (demo line)");
+    // Being packed at the warehouse.
+    const packing = await place("Shafiq Ahmed", "01711-300407", "Chowrasta, Gazipur", 8 * 60, [["PB-20K", 1], ["CBL-C1", 2]], { channelType: "MESSENGER", status: "CONFIRMED", actorType: "AI", eventNote: "Order placed in Messenger", locationId: locs.store.id });
+    await setOrderStatus(W, packing.id, "PACKING", { type: "HUMAN", id: rahat.id }, "Packing at Tejgaon warehouse");
+    // Brought over from the old website with the order import.
+    await place("Tasnim Ara", "01911-300409", "Banasree, Dhaka", 30 * 60, [["GAN-65", 1]], { source: "STOREFRONT", status: "CONFIRMED", actorType: "HUMAN", actorId: ayesha.id, externalRef: "WC-5812", eventNote: "Imported from the old website (orders CSV)" });
+
+    // The automatic calls behind those orders.
+    const calls: [typeof pending, "COMPLETED" | "NO_ANSWER", string | null, string | null, number, number][] = [[yes, "COMPLETED", "1", "Confirmed by keypress", 34, 290], [no, "COMPLETED", "2", "Cancelled by keypress", 28, 350], [pending, "NO_ANSWER", null, null, 0, 170]];
+    for (const [o, status, digits, outcome, dur, minAgo] of calls) {
+      const at = new Date(now - minAgo * 60_000);
+      await prisma.call.create({ data: { workspaceId: W, integrationId: line.id, provider: "demo", direction: "OUT", status, fromNumber: "09610-000900", toNumber: o.phone ?? "", contactId: o.contactId, purpose: "confirm_order", orderId: o.id, auto: true, attempt: 1, digits, outcome, startedAt: at, answeredAt: status === "COMPLETED" ? new Date(at.getTime() + 6000) : null, endedAt: new Date(at.getTime() + 6000 + dur * 1000), durationSec: dur } });
+    }
+
+    // Put each order's time and timeline where it would really be.
+    for (const [id, at] of dated) {
+      await prisma.order.update({ where: { id }, data: { createdAt: at } });
+      const evs = await prisma.orderEvent.findMany({ where: { orderId: id }, orderBy: { createdAt: "asc" } });
+      for (const [i, e] of evs.entries()) await prisma.orderEvent.update({ where: { id: e.id }, data: { createdAt: new Date(at.getTime() + (i * (now - at.getTime())) / (evs.length + 1)) } });
+    }
+
+    // After sale. Order 1040: the left earbud stopped charging and was replaced, then she asked to swap for a power bank.
+    const o1040 = await prisma.order.findFirstOrThrow({ where: { workspaceId: W, number: 1040 } });
+    const ex1 = await openExchange(W, o1040.id, { returnItems: [{ productId: earbuds, quantity: 1 }], newItems: [{ productId: earbuds, quantity: 1 }], reason: "Left earbud does not charge" }, rahat.id);
+    await updateExchange(W, ex1.id, { status: "SENT", trackingCode: "SF-EX-1040-1" }, rahat.id);
+    await updateExchange(W, ex1.id, { status: "COMPLETED" }, rahat.id);
+    const ex2 = await openExchange(W, o1040.id, { returnItems: [{ productId: earbuds, quantity: 1 }], newItems: [{ productId: skuIds["PB-20K"], quantity: 1 }], reason: "Wants a power bank instead; pays the difference", deliveryChargePaisa: 6000 }, rahat.id);
+    await updateExchange(W, ex2.id, { status: "SENT", trackingCode: "SF-EX-1040-2" }, rahat.id);
+    // Order 1037 was paid by bKash and came back: the price is owed back, the delivery charge is kept.
+    const o1037 = await prisma.order.update({ where: { workspaceId_number: { workspaceId: W, number: 1037 } }, data: { paymentStatus: "PAID", paidPaisa: 326000 } });
+    await createRefund(W, { orderId: o1037.id, amountPaisa: o1037.subtotalPaisa, reason: "Order #1037 returned after bKash payment; delivery charge kept" }, ayesha.id);
+    // A past power bank swapped for a cheaper charger: the difference is owed back (added by the exchange itself).
+    const pbName = skuInfo["PB-20K"].name;
+    const [swap, damaged] = await prisma.order.findMany({ where: { workspaceId: W, number: { lt: 1000 }, status: "DELIVERED", items: { some: { name: pbName } } }, orderBy: { createdAt: "desc" }, take: 2 });
+    const ex3 = await openExchange(W, swap.id, { returnItems: [{ productId: skuIds["PB-20K"], quantity: 1 }], newItems: [{ productId: skuIds["GAN-65"], quantity: 1 }], reason: "Wanted a charger, not a power bank" }, users[2].id);
+    await updateExchange(W, ex3.id, { status: "COMPLETED" }, users[2].id);
+    // A partial refund for a damaged box, already paid back.
+    const paid = await createRefund(W, { orderId: damaged.id, amountPaisa: 20000, reason: "Box arrived damaged: partial refund", method: "bkash" }, ayesha.id);
+    await payRefund(W, paid.id, { method: "bkash", reference: "BKX7Q2M9" }, ayesha.id);
+  }
+
   // Counter sales over the last three weeks, and one open register today.
   const pid = (sku: string) => prisma.product.findFirstOrThrow({ where: { workspaceId: W, sku } }).then((p) => p.id);
   const [pb, cbl, gan] = [await pid("PB-20K"), await pid("CBL-C1"), await pid("GAN-65")];
@@ -574,8 +714,120 @@ Power bank 20000mAh: 1-year warranty. GaN charger 65W: 1-year warranty. Smart wa
     await prisma.scheduledPost.update({ where: { id: sp.id }, data: { results } });
   }
 
+  // ---- staff logins with their own access, made by the owner ----
+  const { PRESETS } = await import("../src/services/permissions.ts");
+  await prisma.membership.updateMany({ where: { workspaceId: W, userId: { in: [rahat.id, users[2].id] } }, data: { title: "Customer care" } });
+  await prisma.membership.updateMany({ where: { workspaceId: W, userId: ayesha.id }, data: { title: "Owner", lastSeenAt: new Date() } });
+  for (const [name, email, key, phone, seen] of [
+    ["Sumi Akter", "care@example.com", "care", "01700-000704", 0.2],
+    ["Nayeem Rahman", "content@example.com", "content", "01700-000705", 5],
+    ["Kawsar Alam", "counter@example.com", "sales", "01700-000706", 26],
+  ] as const) {
+    const p = PRESETS.find((x) => x.key === key)!;
+    const u = await prisma.user.upsert({ where: { email }, create: { name, email, phone, passwordHash: hash }, update: { name, passwordHash: hash } });
+    await prisma.membership.create({ data: { userId: u.id, workspaceId: W, role: p.role, title: p.label, permissions: p.permissions as any, createdById: ayesha.id, lastSeenAt: new Date(now - seen * 3600_000), createdAt: new Date(now - 40 * 86400_000) } });
+  }
+
+  // ---- inquiries from shoppers and companies ----
+  const inquiries: { type: "customer" | "corporate"; name: string; company?: string; phone: string; email?: string; products: string; quantity?: number; budget?: number; neededIn?: number; message: string; details?: Record<string, string>; status: string; source: string; hoursAgo: number; assignee?: string; quote?: number; notes?: string }[] = [
+    { type: "corporate", name: "Farhana Haque", company: "Northwind Software Ltd", phone: "01711-400501", email: "farhana.haque@example.com", products: "Power bank 20000mAh with our logo printed", quantity: 120, budget: 260000, neededIn: 20, message: "We want to give a power bank to every employee for our 10th anniversary. Can you print our logo on them? Please send a quotation with delivery to our Gulshan office.", details: { "Delivery city": "Dhaka (Gulshan 2)", Branding: "Logo print, one colour", "VAT invoice": "Yes" }, status: "QUOTED", source: "website", hoursAgo: 72, assignee: ayesha.id, quote: 252000, notes: "Quoted ৳2,100 each including printing. Call back Thursday." },
+    { type: "corporate", name: "Mizanur Rahman", company: "Green Valley School", phone: "01811-400502", email: "admin@greenvalley.example.org", products: "Type-C cables and 65W chargers for the computer lab", quantity: 60, budget: 90000, neededIn: 35, message: "We are setting up a new computer lab and need 40 cables and 20 chargers. Do you give a school discount? We need a proper bill.", details: { "Delivery city": "Mymensingh", "Payment": "Bank transfer after delivery" }, status: "IN_PROGRESS", source: "phone", hoursAgo: 26, assignee: rahat.id },
+    { type: "customer", name: "Ruma Akter", phone: "01911-400503", products: "Smart watch S2, black", quantity: 1, message: "When will the S2 watch be back in stock? I want the black one. Please let me know as soon as it comes.", status: "NEW", source: "website", hoursAgo: 5 },
+    { type: "customer", name: "Asif Iqbal", phone: "01611-400504", email: "asif.iqbal@example.com", products: "Earbuds Pro × 2 and a power bank", quantity: 3, budget: 6000, message: "Is there a discount if I buy two earbuds and a power bank together? Delivery to Rangpur.", status: "NEW", source: "chat", hoursAgo: 0.7 },
+    { type: "corporate", name: "Rezaul Karim", company: "Karim Telecom (reseller)", phone: "01511-400506", products: "Braided Type-C cables, wholesale", quantity: 500, budget: 120000, message: "I run a mobile accessories shop in Bogura. What is your wholesale price for 500 cables? Monthly orders if the quality is good.", details: { "Delivery city": "Bogura", "Repeat order": "Monthly" }, status: "WON", source: "website", hoursAgo: 9 * 24, assignee: ayesha.id, quote: 115000, notes: "First 500 sent. Added to the allow list." },
+    { type: "corporate", name: "Shahana Parvin", company: "Bright Events", phone: "01511-400505", products: "Power banks to rent at events", quantity: 40, message: "We need 40 power banks for a three-day trade fair. Do you rent, or only sell?", status: "LOST", source: "website", hoursAgo: 12 * 24, notes: "Only wanted to rent." },
+  ];
+  for (const [i, q] of inquiries.entries()) {
+    const at = new Date(now - q.hoursAgo * 3600_000);
+    await prisma.inquiry.create({
+      data: {
+        workspaceId: W, number: i + 1, type: q.type, name: q.name, company: q.company ?? null, phone: q.phone, email: q.email ?? null, products: q.products, quantity: q.quantity ?? null,
+        budgetPaisa: q.budget ? q.budget * 100 : null, neededBy: q.neededIn ? new Date(now + q.neededIn * 86400_000) : null, message: q.message, details: q.details ?? {}, status: q.status,
+        assigneeId: q.assignee ?? null, source: q.source, quoteAmountPaisa: q.quote ? q.quote * 100 : null, notes: q.notes ?? null, createdAt: at, updatedAt: at,
+      },
+    });
+  }
+
+  // ---- website carts left before paying ----
+  // Same shape the website saves, so "Send reminder" refills the cart with these lines.
+  const whiteBuds = (await prisma.productVariant.findFirstOrThrow({ where: { productId: earbuds, name: "White" } })).id;
+  const cartOf = (items: [string, number][]) => {
+    const lines = items.map(([sku, quantity]) => {
+      const variantId = sku === "TWS-PRO" ? whiteBuds : null;
+      return { productId: skuIds[sku], variantId, sku, name: variantId ? `${skuInfo[sku].name} (White)` : skuInfo[sku].name, quantity, unitPricePaisa: skuInfo[sku].pricePaisa };
+    });
+    return { items: lines, subtotalPaisa: lines.reduce((n, l) => n + l.quantity * l.unitPricePaisa, 0) };
+  };
+  const sabbir = await prisma.order.findFirstOrThrow({ where: { workspaceId: W, cartToken: "cart_demo_sabbir" } });
+  const carts: { token: string; name?: string; phone?: string; address?: string; items: [string, number][]; status: string; hoursAgo: number; remindedHoursAgo?: number; orderId?: string }[] = [
+    { token: "cart_demo_1", name: "Jannatul Ferdous", phone: "01711-500601", address: "Mohakhali DOHS, Dhaka", items: [["TWS-PRO", 1], ["CBL-C1", 1]], status: "OPEN", hoursAgo: 0.6 },
+    { token: "cart_demo_2", phone: "01811-500602", items: [["PB-20K", 2]], status: "OPEN", hoursAgo: 3 },
+    { token: "cart_demo_3", name: "Habib Ullah", phone: "01911-500603", address: "Feni Sadar", items: [["GAN-65", 1]], status: "REMINDED", hoursAgo: 26, remindedHoursAgo: 20 },
+    { token: "cart_demo_sabbir", name: "Sabbir Rahman", phone: "01711-300401", address: "Sector 7, Uttara, Dhaka", items: [["TWS-PRO", 1]], status: "RECOVERED", hoursAgo: 5, remindedHoursAgo: 1, orderId: sabbir.id },
+    { token: "cart_demo_5", name: "Monir Hossain", phone: "01611-500605", items: [["WCH-S2", 1]], status: "LOST", hoursAgo: 9 * 24, remindedHoursAgo: 8 * 24 },
+  ];
+  for (const c of carts) {
+    const at = new Date(now - c.hoursAgo * 3600_000);
+    await prisma.abandonedCart.create({ data: { workspaceId: W, siteId: site.id, token: c.token, name: c.name ?? null, phone: c.phone ?? null, address: c.address ?? null, ...cartOf(c.items), status: c.status, orderId: c.orderId ?? null, remindedAt: c.remindedHoursAgo ? new Date(now - c.remindedHoursAgo * 3600_000) : null, lastActivityAt: at, createdAt: at } });
+  }
+
+  // ---- product reviews: published, waiting for a check, and one hidden spam ----
+  const reviews: [string, string, number, string, string, boolean, number, string?][] = [
+    ["PB-20K", "Shirin Sultana", 5, "Charges my phone four times, as promised. Delivery to Cumilla took two days.", "APPROVED", true, 20, "Thank you, apu! Enjoy the power bank."],
+    ["TWS-PRO", "Farzana Akter", 4, "Sound is great. The left earbud had a problem but they replaced it within two days.", "APPROVED", true, 6],
+    ["GAN-65", "Kamrul Hasan", 5, "Charges my laptop and phone together, and it doesn't get hot.", "APPROVED", true, 30],
+    ["CBL-C1", "Tanvir Ahmed", 3, "Good cable, but delivery to Chattogram took four days.", "PENDING", true, 10],
+    ["WCH-S2", "Nabila Khan", 4, "Battery lasts about twelve days. The strap could be better.", "PENDING", false, 30],
+    ["PB-20K", "Cheap Deals BD", 1, "Fake product!!! Buy from our page instead, half price", "HIDDEN", false, 50],
+  ];
+  for (const [sku, name, rating, text, status, verified, hoursAgo, reply] of reviews) {
+    await prisma.review.create({ data: { workspaceId: W, productId: skuIds[sku], name, rating, text, status, verified, reply: reply ?? null, createdAt: new Date(now - hoursAgo * 3600_000) } });
+  }
+
+  // ---- block and allow lists, and the parcel history that got a number blocked ----
+  const { normalizeValue } = await import("../src/services/checkout.ts");
+  {
+    const bablu = await prisma.contact.create({ data: { workspaceId: W, name: "Bablu Mia", phone: "01700-000999", address: "Savar, Dhaka", source: "Facebook page", firstContactAt: new Date(now - 70 * 86400_000) } });
+    for (const [k, daysAgo] of [[0, 62], [1, 41], [2, 18]] as const) {
+      const at = new Date(now - daysAgo * 86400_000);
+      await prisma.order.create({
+        data: {
+          workspaceId: W, number: 90 + k, contactId: bablu.id, channelType: "MESSENGER", origin: "chat", status: "RETURNED", paymentMode: "COD", customerName: "Bablu Mia", phone: "01700-000999", address: "Savar, Dhaka",
+          subtotalPaisa: 245000, deliveryChargePaisa: 6000, totalPaisa: 251000, courierProvider: "steadfast", trackingCode: `SF-R-${90 + k}`, courierFeePaisa: 6000, createdByType: "AI", createdAt: at,
+          items: { create: [{ name: skuInfo["PB-20K"].name, quantity: 1, unitPricePaisa: 245000, unitCostPaisa: 178000, productId: skuIds["PB-20K"] }] },
+          events: { create: [{ status: "CONFIRMED", actorType: "AI", note: "Order placed", createdAt: at }, { status: "RETURNED", actorType: "SYSTEM", note: "Steadfast: customer refused the parcel", createdAt: new Date(at.getTime() + 2 * 86400_000) }] },
+        },
+      });
+    }
+    const list: [string, string, string, string][] = [
+      ["block", "phone", "01700-000999", "Refused three parcels in a row"],
+      ["block", "phone", "01811-777123", "Fake orders with wrong addresses"],
+      ["block", "email", "cheapdeals.bd@example.net", "Posts spam reviews"],
+      ["allow", "phone", "01511-400506", "Wholesale reseller (Karim Telecom), always pays"],
+      ["allow", "phone", "01711-400501", "Corporate buyer (Northwind Software)"],
+    ];
+    for (const [l, kind, value, reason] of list) await prisma.customerList.create({ data: { workspaceId: W, list: l, kind, value: normalizeValue(kind, value), reason, createdById: ayesha.id } });
+  }
+
+  // ---- settings: confirmation calls on (demo line), and the shop's usual print size ----
+  const { saveSection } = await import("../src/services/settings.ts");
+  await saveSection(W, "autoCall", { enabled: true, agentNumber: "01700-000900", delayMinutes: 5 });
+  await saveSection(W, "print", { defaultSize: "a5", footer: "Thank you for shopping with Example Gadget House! Exchange within 7 days with the box." });
+
+  // ---- voice messages: one already transcribed, one waiting for the Transcribe button ----
+  {
+    const voice = (seconds: number) => [{ type: "audio", url: "https://upload.wikimedia.org/wikipedia/commons/c/c8/Example.ogg", mime: "audio/ogg", duration: seconds }];
+    const done = new Date(now - 14 * 60_000), waiting = new Date(now - 6 * 60_000);
+    const said = "ভাইয়া, আমার চার্জারটা এখনো আসেনি। ট্র্যাকিং নম্বরটা একটু পাঠাবেন? আর আরও দুইটা কেবল লাগবে।";
+    await prisma.message.create({ data: { workspaceId: W, conversationId: convIds.c3, channelId: channels.whatsapp.id, direction: "IN", senderType: "CUSTOMER", type: "AUDIO", text: null, media: voice(12), externalId: "seed_c3_voice", deliveryStatus: "RECEIVED", createdAt: done, meta: { transcript: { text: said, lang: "bn", provider: "demo", seconds: 12, at: new Date(done.getTime() + 90_000).toISOString(), byId: rahat.id } } } });
+    await prisma.message.create({ data: { workspaceId: W, conversationId: convIds.c2, channelId: channels.instagram.id, direction: "IN", senderType: "CUSTOMER", type: "AUDIO", text: null, media: voice(9), externalId: "seed_c2_voice", deliveryStatus: "RECEIVED", createdAt: waiting } });
+    await prisma.conversation.update({ where: { id: convIds.c3 }, data: { lastMessageAt: done, lastMessagePreview: `🎤 ${said}`.slice(0, 140), unreadCount: 1 } });
+    await prisma.conversation.update({ where: { id: convIds.c2 }, data: { lastMessageAt: waiting, lastMessagePreview: "🎤 Voice message", unreadCount: 3 } });
+  }
+
   await ensureDefaultTags(W);
   console.log(`Seeded "${ws.name}" (workspace id ${W}). Sign in as ayesha@example.com / password123`);
+  console.log(`Staff logins (same password): care@example.com (customer care), content@example.com (content poster), counter@example.com (sales counter)`);
   console.log(`Website: /s/example-gadget`);
 }
 

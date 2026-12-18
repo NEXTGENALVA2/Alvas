@@ -17,7 +17,7 @@ import type { AutomationRule, Channel, Contact, Conversation, Message } from "..
 export const TRIGGERS = ["message", "comment", "new_conversation", "outside_hours", "order_status"] as const;
 export type Trigger = (typeof TRIGGERS)[number];
 export const ACTION_TYPES = ["reply", "comment_reply", "private_reply", "hide_comment", "tag", "handoff", "pause_ai", "notify", "lead"] as const;
-export const ORDER_STATUSES = ["PENDING", "CONFIRMED", "PICKUP_BOOKED", "IN_TRANSIT", "DELIVERED", "RETURNED", "CANCELLED"] as const;
+export const ORDER_STATUSES = ["UNPROCESSED", "PENDING", "ON_HOLD", "CONFIRMED", "PACKING", "PICKUP_BOOKED", "IN_TRANSIT", "DELIVERED", "RETURNED", "CANCELLED"] as const;
 
 export const ActionZ = z.object({ type: z.enum(ACTION_TYPES), text: z.string().max(1000).optional(), tag: z.string().max(40).optional() });
 export type Action = z.infer<typeof ActionZ>;
@@ -89,8 +89,11 @@ export const VARIABLES = [
   { key: "status", label: "Order status, in words" },
 ];
 const STATUS_WORDS: Record<string, string> = {
+  UNPROCESSED: "received",
   PENDING: "received",
+  ON_HOLD: "on hold",
   CONFIRMED: "confirmed",
+  PACKING: "being packed",
   PICKUP_BOOKED: "packed and booked with the courier",
   IN_TRANSIT: "on the way",
   DELIVERED: "delivered",

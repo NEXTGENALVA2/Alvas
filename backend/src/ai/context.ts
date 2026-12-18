@@ -26,7 +26,9 @@ export async function buildReplyContext(conversationId: string): Promise<{ ctx: 
   });
   if (!conv) return null;
   const workspaceId = conv.workspaceId;
-  const messages = [...conv.messages].reverse().filter((m) => m.text && !(m.meta as any)?.draft);
+  // A voice message counts as its transcript, when it has one.
+  const said = (m: { text: string | null; meta: unknown }) => m.text || ((m.meta as any)?.transcript?.text ? `(voice message) ${(m.meta as any).transcript.text}` : null);
+  const messages = [...conv.messages].reverse().map((m) => ({ ...m, text: said(m) })).filter((m) => m.text && !(m.meta as any)?.draft);
   const lastCustomer = [...messages].reverse().find((m) => m.senderType === "CUSTOMER");
   const referral = messages.map((m) => (m.meta as any)?.referral).find(Boolean);
 

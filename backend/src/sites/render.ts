@@ -10,6 +10,9 @@ export interface ProductLite {
   stock: number;
   images: string[];
   variants: { id: string; name: string; pricePaisa: number | null; stock: number }[];
+  /** Approved reviews, newest first, and their average. */
+  reviews?: { name: string; rating: number; text: string | null; reply: string | null; verified: boolean; createdAt: Date }[];
+  rating?: { average: number; count: number } | null;
 }
 
 export interface RenderCtx {
@@ -30,6 +33,9 @@ export interface RenderCtx {
   seo?: { title?: string | null; description?: string | null; image?: string | null; url?: string | null };
   /** Website chat widget key, when the site shows the live chat bubble. */
   widgetKey?: string | null;
+  /** Checkout settings the cart needs: which payments, ask for email, paused. */
+  checkout?: { cod: boolean; online: boolean; askEmail: boolean; paused: boolean; pausedMessage: string };
+  reviewsEnabled?: boolean;
 }
 
 export interface SiteSettings {
@@ -72,13 +78,28 @@ const paras = (v: unknown) =>
 const money = (p: number, ctx: RenderCtx) => esc(formatMoney(p, ctx.currency));
 const initials = (n: string) => n.split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 
+const stars = (n: number) => `<span class="stars" aria-label="${n} out of 5">${"★".repeat(Math.round(n))}${"☆".repeat(5 - Math.round(n))}</span>`;
+
+/** The inquiry form, used by the block and by the built-in /inquiry page. */
+export function inquiryForm(p: Record<string, unknown>) {
+  const who = str(p.audience) || "everyone";
+  return `<section class="sec" id="inquiry"><div class="wrap narrow"><form class="oform" data-inquiry-form data-thanks="${esc(p.thanks || "Thanks! We will reply soon.")}">${p.heading ? `<h2>${esc(p.heading)}</h2>` : ""}${p.text ? `<p class="muted">${esc(p.text)}</p>` : ""}
+    ${who === "everyone" ? `<div class="pay"><label><input type="radio" name="type" value="customer" checked> For myself</label><label><input type="radio" name="type" value="corporate"> For a company</label></div>` : `<input type="hidden" name="type" value="${who === "companies" ? "corporate" : "customer"}">`}
+    <div class="two"><div class="field"><label>Your name</label><input name="name" required maxlength="100" autocomplete="name"></div><div class="field" data-company ${who === "customers" ? "hidden" : ""}><label>Company${who === "companies" ? "" : " (optional)"}</label><input name="company" maxlength="120" autocomplete="organization" ${who === "companies" ? "required" : ""}></div></div>
+    <div class="two"><div class="field"><label>Phone</label><input name="phone" required inputmode="tel" maxlength="20" autocomplete="tel"></div><div class="field"><label>Email (optional)</label><input name="email" type="email" maxlength="120" autocomplete="email"></div></div>
+    <div class="field"><label>What do you need?</label><input name="products" maxlength="500" placeholder="Products, sizes, colours"></div>
+    ${p.askQuantity || p.askBudget || p.askDate ? `<div class="three">${p.askQuantity ? `<div class="field"><label>How many</label><input name="quantity" type="number" min="1" inputmode="numeric"></div>` : ""}${p.askBudget ? `<div class="field"><label>Budget</label><input name="budget" type="number" min="0" inputmode="decimal"></div>` : ""}${p.askDate ? `<div class="field"><label>Needed by</label><input name="neededBy" type="date"></div>` : ""}</div>` : ""}
+    <div class="field"><label>Details</label><textarea name="message" required rows="4" maxlength="3000" placeholder="Branding, delivery place, anything else"></textarea></div>
+    <button class="btn btn--block" type="submit">${esc(p.buttonText || "Send inquiry")}</button></form></div></section>`;
+}
+
 function productCard(p: ProductLite, ctx: RenderCtx) {
   const img = safeImage(p.images[0]);
   const inStock = p.stock > 0 || p.variants.some((v) => v.stock > 0);
   const href = `${ctx.basePath}/p/${encodeURIComponent(p.sku)}`;
   return `<article class="card">
     <a class="card__img" href="${href}">${img ? `<img src="${esc(img)}" alt="${esc(p.name)}" loading="lazy">` : `<span class="ph">${esc(initials(p.name))}</span>`}</a>
-    <div class="card__body"><a class="card__name" href="${href}">${esc(p.name)}</a><div class="card__price">${money(p.pricePaisa, ctx)}</div>
+    <div class="card__body"><a class="card__name" href="${href}">${esc(p.name)}</a>${p.rating ? `<div class="card__rate">${stars(p.rating.average)} <small>(${p.rating.count})</small></div>` : ""}<div class="card__price">${money(p.pricePaisa, ctx)}</div>
     ${inStock ? `<button class="btn btn--sm" type="button" data-add='${esc(JSON.stringify({ id: p.id, name: p.name, price: p.pricePaisa, variants: p.variants.filter((v) => v.stock > 0).map((v) => ({ id: v.id, name: v.name, price: v.pricePaisa ?? p.pricePaisa })) }))}'>Add to cart</button>` : `<span class="muted">Out of stock</span>`}</div>
   </article>`;
 }
@@ -202,6 +223,8 @@ function block(b: Block, ctx: RenderCtx): string {
         <div class="two"><div class="field"><label>Your name</label><input name="name" required maxlength="80" autocomplete="name"></div><div class="field"><label>Phone</label><input name="phone" required inputmode="tel" maxlength="20" autocomplete="tel"></div></div>
         ${p.askMessage ? `<div class="field"><label>Message (optional)</label><textarea name="message" rows="3" maxlength="500"></textarea></div>` : ""}
         <button class="btn btn--block" type="submit">${esc(p.buttonText || "Send")}</button></form></div></section>`;
+    case "inquiry-form":
+      return inquiryForm(p);
     case "stats":
       return `<section class="sec"><div class="wrap"><div class="stats">${lines(p.items).map(([n, l]) => `<div><b>${esc(n)}</b>${l ? `<span>${esc(l)}</span>` : ""}</div>`).join("")}</div></div></section>`;
     case "steps":
@@ -290,16 +313,30 @@ img{max-width:100%;display:block}a{color:inherit}h1,h2,h3{line-height:1.2;margin
 .feed{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}.feed img{aspect-ratio:1;object-fit:cover;width:100%;border-radius:calc(var(--r)/2);transition:transform .2s}.feed a:hover img{transform:scale(1.03)}
 .map{width:100%;border:0;border-radius:var(--r)}.map--short{height:240px}.map--medium{height:360px}.map--tall{height:520px}
 .fab{position:fixed;right:18px;bottom:18px;display:grid;gap:10px;z-index:40}.fab a{width:54px;height:54px;border-radius:50%;display:grid;place-items:center;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.25);font-weight:700;text-decoration:none;font-size:.8rem}.fab .wa{background:#25d366}.fab .ms{background:#0084ff}
+.three{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.stars{color:#f5a623;letter-spacing:1px}.card__rate{font-size:.9rem}
+.reviews{padding:24px 0 48px;border-top:1px solid color-mix(in srgb,var(--tx) 12%,transparent)}.review{padding:14px 0;border-bottom:1px solid color-mix(in srgb,var(--tx) 8%,transparent)}.review p{margin:.3em 0}.review .reply{margin-left:16px;padding-left:12px;border-left:3px solid var(--p);opacity:.85}
+.rate-pick{display:flex;flex-direction:row-reverse;justify-content:flex-end;gap:4px}.rate-pick input{position:absolute;opacity:0;width:1px}.rate-pick label{font-size:1.6rem;color:#ccc;cursor:pointer}.rate-pick input:checked~label,.rate-pick label:hover,.rate-pick label:hover~label{color:#f5a623}
+.paused{background:#fff3cd;color:#664d03;padding:12px;border-radius:8px;margin:10px 0}.field select{font:inherit;padding:10px;border:1px solid #ddd;border-radius:8px}
+@media (max-width:800px){.three{grid-template-columns:1fr}}
 @media (max-width:800px){.hide-mobile{display:none}.oform .two{grid-template-columns:1fr}.clock div{min-width:64px}.clock b{font-size:1.6rem}}@media (min-width:801px){.hide-desktop{display:none}}
 @media (max-width:800px){.hero__grid,.split,.pdp{grid-template-columns:1fr}.cols-3,.cols-4{grid-template-columns:repeat(2,1fr)}.menu{display:none}}
 ${""}`;
 }
 
 function cartScript(ctx: RenderCtx) {
+  const co = ctx.checkout ?? { cod: true, online: true, askEmail: false, paused: false, pausedMessage: "" };
   // Plain browser script: cart in localStorage, checkout posts to the storefront API.
-  return `<script>(()=>{const SLUG=${JSON.stringify(ctx.slug)},CUR=${JSON.stringify(ctx.currency)},PREVIEW=${ctx.mode === "preview"};
+  return `<script>(()=>{const SLUG=${JSON.stringify(ctx.slug)},CUR=${JSON.stringify(ctx.currency)},PREVIEW=${ctx.mode === "preview"},CO=${JSON.stringify(co).replace(/</g, "\\u003c")};
 const KEY="cart:"+SLUG,$=s=>document.querySelector(s),fmt=m=>{try{return new Intl.NumberFormat(CUR==="BDT"?"en-IN":"en-US",{style:"currency",currency:CUR,maximumFractionDigits:2}).format(m/100)}catch(e){return CUR+" "+(m/100)}};
 let cart=[];try{cart=JSON.parse(localStorage.getItem(KEY)||"[]")}catch(e){}
+const rid=()=>Math.random().toString(36).slice(2)+Date.now().toString(36);
+let TOKEN=localStorage.getItem("ct:"+SLUG);if(!TOKEN){TOKEN=rid();localStorage.setItem("ct:"+SLUG,TOKEN)}
+const qs=new URLSearchParams(location.search),UK="utm:"+SLUG;
+if(qs.get("utm_source")||qs.get("fbclid")||qs.get("ttclid")||qs.get("gclid")){localStorage.setItem(UK,JSON.stringify({source:qs.get("utm_source")||(qs.get("fbclid")?"facebook":qs.get("ttclid")?"tiktok":qs.get("gclid")?"google":""),campaign:qs.get("utm_campaign")||"",id:qs.get("utm_id")||qs.get("campaign_id")||"",at:Date.now()}))}
+const utm=()=>{try{const u=JSON.parse(localStorage.getItem(UK)||"null");return u&&Date.now()-u.at<30*864e5?u:null}catch(e){return null}};
+const api=(path,body)=>fetch("/api/v1/storefront/"+SLUG+path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)}).then(async r=>{const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.message||"Something went wrong");return d});
+let snapT;const snap=()=>{if(PREVIEW)return;clearTimeout(snapT);snapT=setTimeout(()=>{const f=document.getElementById("checkout");if(!f||!cart.length)return;const d=new FormData(f),ph=String(d.get("phone")||"").replace(/\\D/g,"");if(ph.length<7)return;
+api("/cart",{token:TOKEN,name:d.get("name")||undefined,phone:d.get("phone"),email:d.get("email")||undefined,address:d.get("address")||undefined,items:cart.map(l=>({productId:l.productId,variantId:l.variantId||undefined,quantity:l.qty}))}).catch(()=>{})},800)};
 const save=()=>{localStorage.setItem(KEY,JSON.stringify(cart));draw()};
 const toast=t=>{const d=document.createElement("div");d.className="toast";d.textContent=t;document.body.append(d);setTimeout(()=>d.remove(),2600)};
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -311,8 +348,10 @@ b.innerHTML=cart.map((l,i)=>'<div class="line"><div><strong>'+esc(l.name)+'</str
 '<p style="display:flex;justify-content:space-between;margin:14px 0"><span>Items</span><strong>'+fmt(sub)+'</strong></p><p class="muted" style="font-size:.9rem">Delivery charge is added when you order.</p>'+
 '<form id="checkout"><div class="field"><label>Your name</label><input name="name" required maxlength="80"></div><div class="field"><label>Phone</label><input name="phone" required inputmode="tel" maxlength="20"></div>'+
 '<div class="field"><label>Full address</label><textarea name="address" required rows="2" maxlength="300"></textarea></div><div class="field"><label>Note (optional)</label><input name="note" maxlength="300"></div>'+
-'<div class="pay"><label><input type="radio" name="payment" value="COD" checked> Cash on delivery</label><label><input type="radio" name="payment" value="ONLINE"> Pay online</label></div>'+
-'<button class="btn" style="width:100%" type="submit">Place order</button></form>';}
+(CO.askEmail?'<div class="field"><label>Email</label><input name="email" type="email" maxlength="120"></div>':'')+
+'<div class="pay">'+(CO.cod?'<label><input type="radio" name="payment" value="COD" checked> Cash on delivery</label>':'')+(CO.online?'<label><input type="radio" name="payment" value="ONLINE"'+(CO.cod?'':' checked')+'> Pay online</label>':'')+'</div>'+
+(CO.paused?'<p class="paused">'+esc(CO.pausedMessage)+'</p>':'<button class="btn" style="width:100%" type="submit">Place order</button>')+'</form>';}
+document.addEventListener("input",e=>{if(e.target.closest("#checkout"))snap()});
 document.addEventListener("click",e=>{const add=e.target.closest("[data-add]");
 if(add){const p=JSON.parse(add.dataset.add);let v=null;const sel=document.querySelector('select[data-variant="'+p.id+'"]');
 if(sel&&sel.value)v=p.variants.find(x=>x.id===sel.value);else if(p.variants.length)v=p.variants[0];
@@ -324,8 +363,8 @@ const q=e.target.closest("[data-q]");if(q){const l=cart[+q.dataset.q];l.qty+= +q
 document.addEventListener("submit",async e=>{if(e.target.id!=="checkout")return;e.preventDefault();
 if(PREVIEW){toast("Preview: checkout works on the published site");return}
 const f=new FormData(e.target),btn=e.target.querySelector("button[type=submit]");btn.disabled=true;btn.textContent="Placing order...";
-try{const r=await fetch("/api/v1/storefront/"+SLUG+"/checkout",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({items:cart.map(l=>({productId:l.productId,variantId:l.variantId||undefined,quantity:l.qty})),name:f.get("name"),phone:f.get("phone"),address:f.get("address"),note:f.get("note")||undefined,payment:f.get("payment")})});
-const d=await r.json();if(!r.ok)throw new Error(d.message||"Could not place the order");cart=[];save();
+try{const r=await fetch("/api/v1/storefront/"+SLUG+"/checkout",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({items:cart.map(l=>({productId:l.productId,variantId:l.variantId||undefined,quantity:l.qty})),name:f.get("name"),phone:f.get("phone"),address:f.get("address"),email:f.get("email")||undefined,note:f.get("note")||undefined,payment:f.get("payment")||"COD",cartToken:TOKEN,utm:utm()||undefined})});
+const d=await r.json();if(!r.ok)throw new Error(d.message||"Could not place the order");cart=[];save();TOKEN=rid();localStorage.setItem("ct:"+SLUG,TOKEN);
 if(d.payUrl){location.href=d.payUrl;return}
 $("#cartbody").innerHTML='<h3>Thank you!</h3><p>Order <strong>#'+d.number+'</strong> is placed. Total '+fmt(d.totalPaisa)+'. We will call you to confirm.</p>';}
 catch(err){toast(err.message);btn.disabled=false;btn.textContent="Place order"}});
@@ -343,7 +382,7 @@ const v=f.querySelector("select[name=variant]");v&&v.addEventListener("change",u
 document.addEventListener("submit",async e=>{const f=e.target;if(!f.matches("[data-order-form],[data-lead-form]"))return;e.preventDefault();
 if(PREVIEW){toast("Preview: forms work on the published site");return}
 const d=new FormData(f),btn=f.querySelector("button[type=submit]"),label=btn.textContent;btn.disabled=true;btn.textContent="Sending...";
-try{let r,body;if(f.matches("[data-order-form]")){body={items:[{productId:f.dataset.product,variantId:d.get("variant")||undefined,quantity:+f.querySelector("output[name=qty]").value}],name:d.get("name"),phone:d.get("phone"),address:d.get("address"),payment:d.get("payment")||"COD"};
+try{let r,body;if(f.matches("[data-order-form]")){body={items:[{productId:f.dataset.product,variantId:d.get("variant")||undefined,quantity:+f.querySelector("output[name=qty]").value}],name:d.get("name"),phone:d.get("phone"),address:d.get("address"),payment:d.get("payment")||"COD",utm:utm()||undefined};
 r=await fetch("/api/v1/storefront/"+SLUG+"/checkout",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)})}
 else{r=await fetch("/api/v1/storefront/"+SLUG+"/lead",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:d.get("name"),phone:d.get("phone"),message:d.get("message")||undefined,page:location.pathname})})}
 const out=await r.json();if(!r.ok)throw new Error(out.message||"Could not send");
@@ -351,6 +390,16 @@ if(out.payUrl){location.href=out.payUrl;return}
 try{window.fbq&&fbq("track",f.matches("[data-order-form]")?"Purchase":"Lead",out.totalPaisa?{value:out.totalPaisa/100,currency:CUR}:{})}catch(x){}
 f.innerHTML=f.matches("[data-order-form]")?'<h2>Thank you!</h2><p>Order <strong>#'+out.number+'</strong> is placed. Total '+fmt(out.totalPaisa)+'. We will call you to confirm.</p>':'<h2>'+esc(f.dataset.thanks||"Thanks!")+'</h2>'}
 catch(err){toast(err.message);btn.disabled=false;btn.textContent=label}});
+document.addEventListener("change",e=>{const t=e.target;if(t.name==="type"&&t.closest("[data-inquiry-form]")){const c=t.closest("form").querySelector("[data-company] input");c&&(c.required=t.value==="corporate")}});
+document.addEventListener("submit",async e=>{const f=e.target;if(!f.matches("[data-inquiry-form],[data-review-form]"))return;e.preventDefault();
+if(PREVIEW){toast("Preview: forms work on the published site");return}
+const d=new FormData(f),btn=f.querySelector("button[type=submit]"),label=btn.textContent;btn.disabled=true;btn.textContent="Sending...";
+try{if(f.matches("[data-inquiry-form]")){await api("/inquiry",{type:d.get("type")||"customer",name:d.get("name"),company:d.get("company")||undefined,phone:d.get("phone"),email:d.get("email")||undefined,products:d.get("products")||undefined,quantity:d.get("quantity")?+d.get("quantity"):undefined,budget:d.get("budget")?+d.get("budget"):undefined,neededBy:d.get("neededBy")||undefined,message:d.get("message"),page:location.pathname});
+try{window.fbq&&fbq("track","Lead")}catch(x){}f.innerHTML='<h2>'+esc(f.dataset.thanks||"Thanks!")+'</h2>'}
+else{const out=await api("/review",{productId:f.dataset.product,name:d.get("name"),phone:d.get("phone")||undefined,rating:+d.get("rating"),text:d.get("text")||undefined});f.innerHTML='<h3>Thank you!</h3><p>'+(out.status==="APPROVED"?"Your review is up.":"Your review will show once the shop checks it.")+'</p>'}}
+catch(err){toast(err.message);btn.disabled=false;btn.textContent=label}});
+const rc=qs.get("cart");if(rc&&!PREVIEW){fetch("/api/v1/storefront/"+SLUG+"/cart/"+encodeURIComponent(rc)).then(r=>r.ok?r.json():null).then(d=>{if(!d||!d.items||!d.items.length)return;cart=d.items.map(l=>({key:l.productId+(l.variantId?":"+l.variantId:""),productId:l.productId,variantId:l.variantId,name:l.name,price:l.unitPricePaisa,qty:l.quantity}));TOKEN=rc;localStorage.setItem("ct:"+SLUG,TOKEN);save();
+$("#drawer").setAttribute("data-open","");const f=document.getElementById("checkout");if(f){d.name&&(f.name.value=d.name);d.phone&&(f.phone.value=d.phone);d.address&&(f.address.value=d.address)}}).catch(()=>{})}
 draw();
 if(PREVIEW){document.addEventListener("click",e=>{const a=e.target.closest("a");if(a)e.preventDefault();const s=e.target.closest("[data-block-id]");if(s)parent.postMessage({type:"dk-select-block",id:s.dataset.blockId},"*")},true)}
 })();</script>`;
@@ -416,8 +465,23 @@ export function renderProductPage(p: ProductLite, home: Block[], ctx: RenderCtx)
     <div><h1>${esc(p.name)}</h1><p class="price">${money(p.pricePaisa, ctx)}</p>
     ${p.variants.length ? `<div><label for="v">Choose</label><br><select id="v" data-variant="${esc(p.id)}">${p.variants.map((v) => `<option value="${esc(v.id)}" ${v.stock > 0 ? "" : "disabled"}>${esc(v.name)}${v.pricePaisa ? `, ${money(v.pricePaisa, ctx)}` : ""}${v.stock > 0 ? "" : " (out of stock)"}</option>`).join("")}</select></div>` : ""}
     ${inStock ? `<p><button class="btn" type="button" data-add='${esc(data)}'>Add to cart</button> <button class="btn btn--ghost" type="button" data-open-cart>View cart</button></p>` : `<p class="muted">Out of stock right now.</p>`}
-    ${p.description ? paras(p.description) : ""}<p class="muted">SKU ${esc(p.sku)}</p></div></main>${foot}`;
+    ${p.rating ? `<p>${stars(p.rating.average)} ${p.rating.average} · ${p.rating.count} review${p.rating.count === 1 ? "" : "s"}</p>` : ""}
+    ${p.description ? paras(p.description) : ""}<p class="muted">SKU ${esc(p.sku)}</p></div></main>
+    ${ctx.reviewsEnabled === false ? "" : `<section class="wrap reviews" id="reviews"><h2>Reviews</h2>
+      ${(p.reviews ?? []).map((r) => `<article class="review">${stars(r.rating)} <strong>${esc(r.name)}</strong>${r.verified ? ` <small class="muted">· bought it</small>` : ""} <small class="muted">· ${new Date(r.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</small>${r.text ? `<p>${esc(r.text)}</p>` : ""}${r.reply ? `<p class="reply"><strong>${esc(ctx.siteName)}:</strong> ${esc(r.reply)}</p>` : ""}</article>`).join("") || `<p class="muted">No reviews yet. Be the first.</p>`}
+      <form class="oform" data-review-form data-product="${esc(p.id)}" style="margin-top:20px"><h3>Write a review</h3>
+        <div class="rate-pick" role="radiogroup" aria-label="Rating">${[5, 4, 3, 2, 1].map((n) => `<input type="radio" name="rating" id="r${n}" value="${n}" ${n === 5 ? "checked" : ""}><label for="r${n}" title="${n} star${n > 1 ? "s" : ""}">★</label>`).join("")}</div>
+        <div class="two"><div class="field"><label>Your name</label><input name="name" required maxlength="80"></div><div class="field"><label>Phone (to show you bought it)</label><input name="phone" inputmode="tel" maxlength="20"></div></div>
+        <div class="field"><label>Your review</label><textarea name="text" rows="3" maxlength="1000"></textarea></div>
+        <button class="btn" type="submit">Send review</button></form></section>`}${foot}`;
   return shell(`${p.name}, ${ctx.siteName}`, body, ctx);
+}
+
+/** Built-in inquiry page at /inquiry, for shops that did not make their own. */
+export function renderInquiryPage(home: Block[], ctx: RenderCtx) {
+  const head = home.filter((b) => b.type === "announcement" || b.type === "header").map((b) => block(b, ctx)).join("");
+  const foot = home.filter((b) => b.type === "footer").map((b) => block(b, ctx)).join("");
+  return shell(`Inquiry, ${ctx.siteName}`, `${head}${inquiryForm({ heading: "Send us an inquiry", text: "Bulk orders, corporate gifts, custom work: tell us what you need and we will send a price.", audience: "everyone", askQuantity: true, askBudget: true, askDate: true })}${foot}`, ctx);
 }
 
 export function renderNotFound(siteName: string, message: string) {

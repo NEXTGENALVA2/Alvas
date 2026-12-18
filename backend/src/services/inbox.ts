@@ -1,3 +1,4 @@
+import { autoTranscribe } from "./transcribe.ts";
 import { prisma } from "../lib/prisma.ts";
 import { emitToRoom, emitToWorkspace } from "../lib/realtime.ts";
 import { enqueue } from "../lib/queue.ts";
@@ -106,6 +107,8 @@ export async function ingestMessage(ev: InboundMessage): Promise<{ messageId: st
   } catch (err: any) {
     console.warn("[automation] message rules failed", err?.message ?? err);
   }
+  // Voice messages: transcribe first (when turned on) so the AI can read what was said.
+  await autoTranscribe(workspaceId, message);
   const fresh = stopAi ? await prisma.conversation.findUnique({ where: { id: conversation.id } }) : updated;
   if (!stopAi && fresh && fresh.aiActive && !fresh.awaitingHuman) {
     // Small debounce: customers often send two or three short messages in a row.

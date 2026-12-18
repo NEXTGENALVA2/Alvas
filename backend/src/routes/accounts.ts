@@ -101,6 +101,14 @@ export default async function accountRoutes(app: FastifyInstance) {
   });
 
   /** One line per month: the shape for a 12-month trend. */
+  /** Ad spend per campaign against the orders it really brought in. */
+  r.get("/reports/ads-sales", { onRequest: [app.member("ADMIN")], schema: { tags: ["accounts"], querystring: z.object({ from: Day.optional(), to: Day.optional() }) } }, async (req) => {
+    const ws = await prisma.workspace.findUniqueOrThrow({ where: { id: req.ctx.workspaceId }, select: { timezone: true } });
+    const today = todayIn(ws.timezone);
+    const { adsVsSales } = await import("../services/adsales.ts");
+    return adsVsSales(req.ctx.workspaceId, req.query.from ?? `${today.slice(0, 8)}01`, req.query.to ?? today);
+  });
+
   r.get("/reports/profit/monthly", { onRequest: [app.member("ADMIN")], schema: { tags: ["accounts"], querystring: z.object({ months: z.coerce.number().min(1).max(24).default(6) }) } }, async (req) => {
     const ws = await prisma.workspace.findUniqueOrThrow({ where: { id: req.ctx.workspaceId }, select: { timezone: true } });
     const today = todayIn(ws.timezone);

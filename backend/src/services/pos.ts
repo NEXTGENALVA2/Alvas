@@ -34,6 +34,8 @@ export interface CounterSale {
   workspaceId: string;
   userId: string;
   register?: string;
+  /** The outlet selling; its stock goes down. Defaults to the default location. */
+  locationId?: string | null;
   items: { productId?: string; barcode?: string; variantId?: string; quantity: number; unitPricePaisa?: number }[];
   discountPaisa?: number;
   /** Percent of (items - discount). */
@@ -103,6 +105,8 @@ export async function ringUp(s: CounterSale) {
     paymentStatus: due > 0 ? (paid > 0 ? "PARTIAL" : "UNPAID") : "PAID",
     paidPaisa: paid,
     shiftId: shift?.id ?? null,
+    locationId: s.locationId ?? null,
+    strictLocation: s.locationId ? "record" : false,
     eventNote: due > 0 ? `Sold at the counter, ${due / 100} due` : "Sold at the counter",
   });
 

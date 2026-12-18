@@ -38,6 +38,11 @@ export function serializeCall(c: Call & { contact?: Contact | null }) {
     recordingUrl: c.recordingUrl,
     note: c.note,
     outcome: c.outcome,
+    auto: c.auto,
+    purpose: c.purpose,
+    orderId: c.orderId,
+    digits: c.digits,
+    attempt: c.attempt,
   };
 }
 

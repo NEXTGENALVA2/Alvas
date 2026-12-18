@@ -45,7 +45,8 @@ export function parseTelegramUpdate(update: any, botId: string): InboundMessage 
   const name = [from.first_name, from.last_name].filter(Boolean).join(" ") || from.username || "Telegram user";
   const attachments: InboundMessage["attachments"] = [];
   if (m.photo) attachments.push({ type: "image" });
-  if (m.voice) attachments.push({ type: "audio" });
+  if (m.voice) attachments.push({ type: "audio", id: m.voice.file_id, mime: m.voice.mime_type ?? "audio/ogg", duration: m.voice.duration });
+  if (m.audio) attachments.push({ type: "audio", id: m.audio.file_id, mime: m.audio.mime_type ?? "audio/mpeg", duration: m.audio.duration });
   if (m.document) attachments.push({ type: "file" });
   return {
     kind: "message",

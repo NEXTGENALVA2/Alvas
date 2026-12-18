@@ -277,6 +277,23 @@ export const BLOCKS: BlockDef[] = [
     defaults: { heading: "Want us to call you?", text: "Leave your number and we will call you back within the hour.", askMessage: true, buttonText: "Call me back", thanks: "Thanks! We will call you soon." },
   },
   {
+    type: "inquiry-form",
+    label: "Inquiry form",
+    group: "Shop",
+    description: "Customers and companies ask for a quote: what they need, how many, by when. Arrives in Inquiries.",
+    fields: [
+      { key: "heading", label: "Heading", type: "text" },
+      { key: "text", label: "Text", type: "textarea" },
+      { key: "audience", label: "Who is it for", type: "select", options: ["everyone", "companies", "customers"] },
+      { key: "askQuantity", label: "Ask how many", type: "toggle" },
+      { key: "askBudget", label: "Ask for a budget", type: "toggle" },
+      { key: "askDate", label: "Ask when they need it", type: "toggle" },
+      { key: "buttonText", label: "Button", type: "text" },
+      { key: "thanks", label: "Thank-you text", type: "text" },
+    ],
+    defaults: { heading: "Bulk or corporate order?", text: "Tell us what you need and we will send a price within a day.", audience: "everyone", askQuantity: true, askBudget: true, askDate: true, buttonText: "Send inquiry", thanks: "Thanks! We got your inquiry and will reply soon." },
+  },
+  {
     type: "stats",
     label: "Numbers",
     group: "Content",

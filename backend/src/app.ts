@@ -32,6 +32,10 @@ import accountRoutes from "./routes/accounts.ts";
 import teamRoutes from "./routes/team.ts";
 import adsRoutes from "./routes/ads.ts";
 import callRoutes, { voiceWebhookRoutes } from "./routes/calls.ts";
+import userRoutes from "./routes/users.ts";
+import stockRoutes from "./routes/stock.ts";
+import shopRoutes from "./routes/shop.ts";
+import dataRoutes from "./routes/data.ts";
 import siteRoutes, { refreshDomains, rewriteForDomain, storefrontApi, storefrontRoutes } from "./routes/sites.ts";
 
 declare module "fastify" {
@@ -44,7 +48,8 @@ export async function buildApp() {
   const app = Fastify({
     logger: env.NODE_ENV === "development" ? { transport: { target: "pino-pretty", options: { translateTime: "HH:MM:ss", ignore: "pid,hostname" } } } : env.NODE_ENV !== "test",
     trustProxy: true,
-    bodyLimit: 5 * 1024 * 1024,
+    // Order imports can be a few MB of CSV.
+    bodyLimit: 10 * 1024 * 1024,
     genReqId: () => crypto.randomUUID(),
     // Shops on their own domain: shop.example.com/about is served as /s/<slug>/about.
     rewriteUrl: (req) => rewriteForDomain(req.headers.host, req.url ?? "/"),
@@ -104,7 +109,7 @@ export async function buildApp() {
 
   await app.register(
     async (api) => {
-      for (const routes of [authRoutes, workspaceRoutes, channelRoutes, webhookRoutes, conversationRoutes, contactRoutes, commentRoutes, leadRoutes, orderRoutes, catalogRoutes, aiRoutes, automationRoutes, postRoutes, dashboardRoutes, widgetRoutes, integrationRoutes, payRoutes, posRoutes, accountRoutes, teamRoutes, adsRoutes, callRoutes, voiceWebhookRoutes, siteRoutes, storefrontApi]) {
+      for (const routes of [authRoutes, workspaceRoutes, channelRoutes, webhookRoutes, conversationRoutes, contactRoutes, commentRoutes, leadRoutes, orderRoutes, catalogRoutes, aiRoutes, automationRoutes, postRoutes, dashboardRoutes, widgetRoutes, integrationRoutes, payRoutes, posRoutes, accountRoutes, teamRoutes, adsRoutes, callRoutes, voiceWebhookRoutes, siteRoutes, storefrontApi, userRoutes, stockRoutes, shopRoutes, dataRoutes]) {
         await api.register(routes);
       }
     },

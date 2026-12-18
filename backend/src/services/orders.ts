@@ -2,15 +2,20 @@ import { prisma } from "../lib/prisma.ts";
 import { badRequest, notFound, conflict } from "../lib/errors.ts";
 import { emitToWorkspace } from "../lib/realtime.ts";
 import { afterOrderChange } from "./automation.ts";
+import { orderIdsWithPhone } from "./phones.ts";
 import { decryptJson } from "../lib/crypto.ts";
 import { getProvider, runnerFor, servesCountry } from "../couriers/index.ts";
 import { formatTaka } from "../lib/money.ts";
 import type { ActorType, ChannelType, OrderSource, OrderStatus, PaymentMode, PaymentStatus } from "../generated/prisma/enums.ts";
 import { Prisma } from "../generated/prisma/client.ts";
 import { orderVia } from "./orderLinks.ts";
+import { ensureLevels, locationOrDefault, restockOrder, takeForSale } from "./stock.ts";
+import { getSettings } from "./settings.ts";
 
 export const orderInclude = {
   items: true,
+  exchanges: { orderBy: { createdAt: "asc" } },
+  refunds: { orderBy: { createdAt: "asc" } },
   events: { orderBy: { createdAt: "asc" } },
   payments: { orderBy: { createdAt: "asc" } },
   links: { include: { conversation: { select: { id: true, channel: { select: { type: true, name: true } }, contact: { select: { name: true } } } } }, orderBy: { createdAt: "asc" } },
@@ -52,6 +57,41 @@ export interface CreateOrderInput {
   eventNote?: string;
   /** How it came in when the source does not say: chat, comment, phone, manual. */
   origin?: string | null;
+  /** Outlet the stock comes from. Online orders default to the default location and may take from others. */
+  locationId?: string | null;
+  /** true: only this outlet's units, refuse if short. "record": only this outlet (a counter sale; the goods are
+   *  already in the customer's hand), and a shortfall is recorded there instead of refusing. */
+  strictLocation?: boolean | "record";
+  /** The ad that brought the customer. Filled from the chat's ad referral when left out. */
+  ad?: { provider: string; campaignId?: string | null; campaignName?: string | null } | null;
+  cartToken?: string | null;
+  externalRef?: string | null;
+  /** Skip the duplicate check (counter sales). */
+  noDuplicateCheck?: boolean;
+}
+
+/** Last 10 digits: 01711-000000, +8801711000000 and 8801711000000 all become 1711000000. */
+export const phoneKey = (p: string | null | undefined) => (p ?? "").replace(/\D/g, "").slice(-10);
+
+/** An earlier order from the same phone within the window, not cancelled. */
+export async function findDuplicate(workspaceId: string, phone: string | null | undefined, hours: number, excludeId?: string) {
+  const key = phoneKey(phone);
+  if (key.length < 7 || hours <= 0) return null;
+  const ids = (await orderIdsWithPhone(workspaceId, key)).filter((id) => id !== excludeId);
+  if (!ids.length) return null;
+  return prisma.order.findFirst({
+    where: { workspaceId, deletedAt: null, id: { in: ids }, status: { notIn: ["CANCELLED"] }, source: { not: "POS" }, createdAt: { gte: new Date(Date.now() - hours * 3600_000) } },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, number: true },
+  });
+}
+
+/** Which ad a chat came from: the first customer message that carried an ad referral. */
+export async function adFromChat(conversationId: string) {
+  const msgs = await prisma.message.findMany({ where: { conversationId, direction: "IN" }, orderBy: { createdAt: "asc" }, take: 30, select: { meta: true } });
+  const ref = msgs.map((m) => (m.meta as any)?.referral).find((r) => r && r.source !== "website" && (r.adId || r.adTitle));
+  if (!ref) return null;
+  return { provider: "meta", campaignId: ref.adId ?? null, campaignName: ref.adTitle ?? null };
 }
 
 type Tx = Prisma.TransactionClient;
@@ -85,6 +125,8 @@ export async function reserveLines(tx: Tx, workspaceId: string, items: CreateOrd
     if (variantId && !variant) throw badRequest(`Variant not found for ${product.name}`);
     const stock = variant ? variant.stock : product.stock;
     if (stock < it.quantity) throw conflict(`Only ${stock} of ${product.name}${variant ? ` (${variant.name})` : ""} in stock`);
+    // Split old totals into locations before the total changes.
+    await ensureLevels(tx, workspaceId, product.id, variant?.id ?? "");
     // Atomic decrement guarded by stock, so two orders can never oversell.
     const updated = variant
       ? await tx.productVariant.updateMany({ where: { id: variant.id, stock: { gte: it.quantity } }, data: { stock: { decrement: it.quantity } } })
@@ -111,8 +153,12 @@ export async function createOrder(input: CreateOrderInput): Promise<OrderFull> {
   // Read the delivery zone before the transaction: a query on the global client inside it would wait for a
   // second connection, and on a single-connection database (local dev) that never comes.
   const zone = input.deliveryChargePaisa === undefined ? await deliveryZoneFor(input.workspaceId, input.address) : null;
+  const settings = await getSettings(input.workspaceId);
+  const dup = input.noDuplicateCheck || input.source === "POS" ? null : await findDuplicate(input.workspaceId, input.phone, settings.checkout.duplicateHours);
+  const ad = input.ad !== undefined ? input.ad : conv ? await adFromChat(conv.id) : null;
 
   const order = await prisma.$transaction(async (tx) => {
+    const location = await locationOrDefault(tx, input.workspaceId, input.locationId);
     const lines = await reserveLines(tx, input.workspaceId, input.items);
     const subtotal = lines.reduce((n, l) => n + l.quantity * l.unitPricePaisa, 0);
     const delivery = input.deliveryChargePaisa ?? zone?.chargePaisa ?? 0;
@@ -150,12 +196,25 @@ export async function createOrder(input: CreateOrderInput): Promise<OrderFull> {
         createdByType: input.actorType,
         createdById: input.actorId ?? null,
         note: input.note,
+        locationId: location.id,
+        duplicateOfId: dup?.id ?? null,
+        adProvider: ad?.provider ?? null,
+        adCampaignId: ad?.campaignId ?? null,
+        adCampaignName: ad?.campaignName ?? null,
+        cartToken: input.cartToken ?? null,
+        externalRef: input.externalRef ?? null,
         items: { create: lines },
-        events: { create: { status, actorType: input.actorType, actorId: input.actorId ?? null, note: input.eventNote ?? "Order placed" } },
+        events: {
+          create: [
+            { status, actorType: input.actorType, actorId: input.actorId ?? null, note: input.eventNote ?? "Order placed" },
+            ...(dup ? [{ status, actorType: "SYSTEM" as const, note: `Possible duplicate of order #${dup.number}: same phone within ${settings.checkout.duplicateHours} hours` }] : []),
+          ],
+        },
         ...(conv ? { links: { create: { workspaceId: input.workspaceId, conversationId: conv.id, reason: "placed", linkedById: input.actorId ?? null, linkedByType: input.actorType } } } : {}),
       },
       include: orderInclude,
     });
+    for (const l of lines) await takeForSale(tx, input.workspaceId, l, location.id, input.strictLocation ?? false, created.id, input.actorId);
 
     await tx.contact.update({
       where: { id: input.contactId },
@@ -206,16 +265,20 @@ export async function setOrderStatus(workspaceId: string, orderId: string, statu
   const updated = await prisma.$transaction(async (tx) => {
     // Returned or cancelled orders go back into stock and come off the customer's lifetime value.
     if ((status === "RETURNED" || status === "CANCELLED") && !["RETURNED", "CANCELLED"].includes(order.status)) {
-      const items = await tx.orderItem.findMany({ where: { orderId } });
-      for (const it of items) {
-        if (it.variantId) await tx.productVariant.update({ where: { id: it.variantId }, data: { stock: { increment: it.quantity } } });
-        else if (it.productId) await tx.product.update({ where: { id: it.productId }, data: { stock: { increment: it.quantity } } });
-      }
+      await restockOrder(tx, workspaceId, orderId, status === "RETURNED" ? "return" : "cancel", actor.id);
       await tx.contact.update({ where: { id: order.contactId }, data: { lifetimePaisa: { decrement: order.totalPaisa } } });
+      // Money already taken for an order that won't be delivered is owed back.
+      const refunded = await tx.refund.aggregate({ where: { orderId, status: { in: ["DUE", "PAID"] } }, _sum: { amountPaisa: true } });
+      const owed = order.paidPaisa - (refunded._sum.amountPaisa ?? 0);
+      if (owed > 0) {
+        await tx.refund.create({ data: { workspaceId, orderId, contactId: order.contactId, amountPaisa: owed, reason: status === "RETURNED" ? `Order #${order.number} returned after payment` : `Order #${order.number} cancelled after payment`, createdById: actor.id ?? null } });
+      }
     }
+    // Leaving "on hold" clears the hold reason.
+    const extra = order.status === "ON_HOLD" && status !== "ON_HOLD" ? { holdReason: null } : {};
     return tx.order.update({
       where: { id: orderId },
-      data: { status, events: { create: { status, note, actorType: actor.type, actorId: actor.id ?? null } } },
+      data: { status, ...extra, events: { create: { status, note, actorType: actor.type, actorId: actor.id ?? null } } },
       include: orderInclude,
     });
   });
@@ -333,6 +396,15 @@ export function serializeOrder(o: OrderFull) {
     createdBy: o.createdByType,
     createdById: o.createdById,
     note: o.note,
+    holdReason: o.holdReason,
+    followUpAt: o.followUpAt,
+    duplicateOfId: o.duplicateOfId,
+    locationId: o.locationId,
+    ad: o.adProvider ? { provider: o.adProvider, campaignId: o.adCampaignId, campaignName: o.adCampaignName } : null,
+    externalRef: o.externalRef,
+    exchanges: o.exchanges.map((x) => ({ id: x.id, number: x.number, status: x.status, reason: x.reason, returnItems: x.returnItems, newItems: x.newItems, priceDiffPaisa: x.priceDiffPaisa, deliveryChargePaisa: x.deliveryChargePaisa, trackingCode: x.trackingCode, note: x.note, createdAt: x.createdAt, completedAt: x.completedAt })),
+    refunds: o.refunds.map((f) => ({ id: f.id, amountPaisa: f.amountPaisa, reason: f.reason, status: f.status, method: f.method, reference: f.reference, paidAt: f.paidAt, createdAt: f.createdAt })),
+    refundDuePaisa: o.refunds.filter((f) => f.status === "DUE").reduce((n, f) => n + f.amountPaisa, 0),
     timeline: o.events.map((e) => ({ status: e.status, note: e.note, by: e.actorType, at: e.createdAt })),
     createdAt: o.createdAt,
     via: orderVia(o),

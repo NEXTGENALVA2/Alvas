@@ -10,7 +10,8 @@ export interface InboundMessage {
   threadId: string; // where replies go: PSID, IG-scoped id, WA number, Telegram chat id, widget session
   sender: { externalUserId: string; name?: string; phone?: string };
   text?: string;
-  attachments?: { type: string; url?: string }[];
+  /** url: a public link (Messenger, Instagram). id: the platform's media id (WhatsApp media id, Telegram file_id), fetched with the channel's token. */
+  attachments?: { type: string; url?: string; id?: string; mime?: string; duration?: number }[];
   referral?: { source?: string; adId?: string; adTitle?: string; postId?: string };
   timestamp: number;
   /** Hours the platform lets the business reply freely after this message (WhatsApp, Messenger: 24). */

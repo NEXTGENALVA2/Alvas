@@ -104,8 +104,12 @@ enum LeadStage {
 }
 
 enum OrderStatus {
+  /// New from the website or an import, nobody has looked at it yet.
+  UNPROCESSED
   PENDING
+  ON_HOLD
   CONFIRMED
+  PACKING
   PICKUP_BOOKED
   IN_TRANSIT
   DELIVERED
@@ -246,6 +250,8 @@ model Workspace {
   timezone  String   @default("Asia/Dhaka")
   /// ISO 4217. Money columns named *Paisa hold this currency's minor unit (paisa, cents...).
   currency  String   @default("BDT")
+  /// { checkout: {...}, print: {...}, autoCall: {...}, transcribe: {...} }: see services/settings.ts.
+  settings  Json     @default("{}")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -287,14 +293,32 @@ model Workspace {
   recurringCosts RecurringCost[]
   calls          Call[]
   sites          Site[]
+  locations      Location[]
+  stockLevels    StockLevel[]
+  stockMoves     StockMove[]
+  exchanges      Exchange[]
+  refunds        Refund[]
+  inquiries      Inquiry[]
+  carts          AbandonedCart[]
+  reviews        Review[]
+  customerLists  CustomerList[]
 }
 
 model Membership {
-  id          String   @id @default(uuid())
+  id          String    @id @default(uuid())
   userId      String
   workspaceId String
-  role        Role     @default(AGENT)
-  createdAt   DateTime @default(now())
+  role        Role      @default(AGENT)
+  /// Job title shown in the team list: "Customer care", "Content poster".
+  title       String?
+  /// Custom access: { modules: { inbox: "edit", posts: "view", ... }, flags: { export, delete, seeProfit, onlyAssignedChats } }.
+  /// Null means the role's default access. Owners always have full access.
+  permissions Json?
+  /// A paused user can't sign in to this business.
+  active      Boolean   @default(true)
+  lastSeenAt  DateTime?
+  createdById String?
+  createdAt   DateTime  @default(now())
 
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
@@ -321,21 +345,21 @@ model Invite {
 // ---------- channels ----------
 
 model Channel {
-  id             String        @id @default(uuid())
-  workspaceId    String
-  type           ChannelType
-  name           String // page name, @handle, phone number, domain
-  externalId     String // page id, IG account id, WA phone number id, bot id, widget key
-  accessTokenEnc String? // AES-256-GCM encrypted, never returned by the API
-  secretEnc      String? // webhook secret, encrypted
-  publicKey      String?       @unique // website widget key
-  settings       Json          @default("{}")
-  status         ChannelStatus @default(CONNECTED)
-  tokenExpiresAt DateTime?
+  id              String        @id @default(uuid())
+  workspaceId     String
+  type            ChannelType
+  name            String // page name, @handle, phone number, domain
+  externalId      String // page id, IG account id, WA phone number id, bot id, widget key
+  accessTokenEnc  String? // AES-256-GCM encrypted, never returned by the API
+  secretEnc       String? // webhook secret, encrypted
+  publicKey       String?       @unique // website widget key
+  settings        Json          @default("{}")
+  status          ChannelStatus @default(CONNECTED)
+  tokenExpiresAt  DateTime?
   /// OAuth refresh token (encrypted): used to get a new access token when it expires.
   refreshTokenEnc String?
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
 
   workspace     Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   conversations Conversation[]
@@ -563,24 +587,28 @@ model Lead {
 }
 
 model Product {
-  id          String   @id @default(uuid())
-  workspaceId String
-  sku         String
-  name        String
-  description String?
-  pricePaisa  Int
+  id            String   @id @default(uuid())
+  workspaceId   String
+  sku           String
+  name          String
+  description   String?
+  pricePaisa    Int
   /// What the shop paid per unit. Used for profit and loss.
-  costPaisa   Int      @default(0)
-  barcode     String?
-  stock       Int      @default(0)
-  images      String[] @default([])
-  active      Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  costPaisa     Int      @default(0)
+  barcode       String?
+  stock         Int      @default(0)
+  images        String[] @default([])
+  active        Boolean  @default(true)
+  /// How the cost price was made up: [{ label: "Fabric", amountPaisa }]. costPaisa is their sum when given.
+  costBreakdown Json?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
-  workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  variants  ProductVariant[]
-  items     OrderItem[]
+  workspace   Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  variants    ProductVariant[]
+  items       OrderItem[]
+  stockLevels StockLevel[]
+  reviews     Review[]
 
   @@unique([workspaceId, sku])
   @@index([workspaceId, barcode])
@@ -649,6 +677,20 @@ model Order {
   createdByType       ActorType     @default(HUMAN)
   createdById         String?
   note                String?
+  /// Why it is on hold, and when to look at it again.
+  holdReason          String?
+  followUpAt          DateTime?
+  /// Set when the same customer ordered shortly before: the earlier order.
+  duplicateOfId       String?
+  /// The outlet or warehouse its stock came from.
+  locationId          String?
+  /// The ad that brought the customer, for ads-versus-sales: "meta", campaign id and name.
+  adProvider          String?
+  adCampaignId        String?
+  adCampaignName      String?
+  /// Website cart it came from (abandoned cart recovery), and the order number on another shop when imported.
+  cartToken           String?
+  externalRef         String?
   deletedAt           DateTime?
   createdAt           DateTime      @default(now())
   updatedAt           DateTime      @updatedAt
@@ -661,9 +703,12 @@ model Order {
   messages     Message[]
   payments     Payment[]
   links        OrderLink[]
+  exchanges    Exchange[]
+  refunds      Refund[]
   shift        RegisterShift? @relation(fields: [shiftId], references: [id], onDelete: SetNull)
 
   @@unique([workspaceId, number])
+  @@index([workspaceId, phone])
   @@index([workspaceId, source, createdAt])
   @@index([workspaceId, status])
   @@index([workspaceId, createdAt])
@@ -1239,6 +1284,13 @@ model Call {
   recordingUrl  String?
   note          String?
   outcome       String? // "Order placed", "Follow up", "Not interested"...
+  /// Automatic calls: why it was made ("confirm_order"), the order, which key the customer pressed, and which try it was.
+  purpose       String?
+  orderId       String?
+  auto          Boolean       @default(false)
+  digits        String?
+  attempt       Int           @default(0)
+  transcript    String?
 
   workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   integration Integration? @relation(fields: [integrationId], references: [id], onDelete: SetNull)
@@ -1305,4 +1357,227 @@ model SitePage {
   site Site @relation(fields: [siteId], references: [id], onDelete: Cascade)
 
   @@unique([siteId, path])
+}
+
+// ---------- outlets and stock ----------
+
+/// A shop, outlet or warehouse that holds stock.
+model Location {
+  id          String   @id @default(uuid())
+  workspaceId String
+  name        String
+  /// outlet | warehouse
+  type        String   @default("outlet")
+  address     String?
+  phone       String?
+  /// Online and website orders take stock from here.
+  isDefault   Boolean  @default(false)
+  active      Boolean  @default(true)
+  sort        Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  workspace Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  levels    StockLevel[]
+
+  @@index([workspaceId])
+}
+
+/// How many of a product (or one of its options) are at one location. Product.stock is the total of these.
+model StockLevel {
+  id          String @id @default(uuid())
+  workspaceId String
+  locationId  String
+  productId   String
+  /// "" for the product itself, otherwise the variant id.
+  variantKey  String @default("")
+  quantity    Int    @default(0)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  location  Location  @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([locationId, productId, variantKey])
+  @@index([workspaceId, productId])
+}
+
+/// Every stock change: goods in, sale, return, transfer, count correction.
+model StockMove {
+  id          String   @id @default(uuid())
+  workspaceId String
+  productId   String
+  variantId   String?
+  locationId  String?
+  /// in | out | sale | return | transfer_in | transfer_out | adjust | exchange
+  kind        String
+  change      Int
+  reason      String?
+  orderId     String?
+  actorId     String?
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+  @@index([productId])
+}
+
+// ---------- after-sale ----------
+
+/// An exchange against an order: items coming back, items going out. An order can have several.
+model Exchange {
+  id                  String    @id @default(uuid())
+  workspaceId         String
+  orderId             String
+  number              Int       @default(1)
+  /// OPEN | SENT | RECEIVED | COMPLETED | CANCELLED
+  status              String    @default("OPEN")
+  reason              String?
+  /// [{ productId, variantId, name, quantity, unitPricePaisa }]
+  returnItems         Json      @default("[]")
+  newItems            Json      @default("[]")
+  /// New items minus returned items. Positive: the customer pays more. Negative: a refund is due.
+  priceDiffPaisa      Int       @default(0)
+  deliveryChargePaisa Int       @default(0)
+  trackingCode        String?
+  note                String?
+  createdById         String?
+  completedAt         DateTime?
+  createdAt           DateTime  @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  order     Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  refunds   Refund[]
+
+  @@index([workspaceId, status])
+  @@index([orderId])
+}
+
+/// Money the shop owes back to a customer.
+model Refund {
+  id          String    @id @default(uuid())
+  workspaceId String
+  orderId     String?
+  exchangeId  String?
+  contactId   String?
+  amountPaisa Int
+  reason      String
+  /// bkash | nagad | cash | bank | card | store_credit
+  method      String?
+  /// DUE | PAID | CANCELLED
+  status      String    @default("DUE")
+  reference   String?
+  paidAt      DateTime?
+  createdById String?
+  createdAt   DateTime  @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  order     Order?    @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  exchange  Exchange? @relation(fields: [exchangeId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, status])
+}
+
+// ---------- inquiries, carts, reviews, lists ----------
+
+/// A request from a customer or a company: bulk orders, custom work, quotes.
+model Inquiry {
+  id               String    @id @default(uuid())
+  workspaceId      String
+  number           Int
+  /// customer | corporate
+  type             String    @default("customer")
+  name             String
+  company          String?
+  phone            String?
+  email            String?
+  /// What they want, in their words: products, quantity, budget, date.
+  products         String?
+  quantity         Int?
+  budgetPaisa      Int?
+  neededBy         DateTime?
+  message          String
+  /// Any extra form fields: { delivery city, branding, ... }
+  details          Json      @default("{}")
+  /// NEW | IN_PROGRESS | QUOTED | WON | LOST
+  status           String    @default("NEW")
+  assigneeId       String?
+  /// website | chat | phone | manual
+  source           String    @default("website")
+  contactId        String?
+  quoteAmountPaisa Int?
+  notes            String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, number])
+  @@index([workspaceId, status])
+}
+
+/// A website cart where the customer typed a phone number but didn't place the order.
+model AbandonedCart {
+  id             String    @id @default(uuid())
+  workspaceId    String
+  siteId         String?
+  token          String    @unique
+  name           String?
+  phone          String?
+  email          String?
+  address        String?
+  /// [{ productId, variantId, sku, name, quantity, unitPricePaisa }]
+  items          Json      @default("[]")
+  subtotalPaisa  Int       @default(0)
+  /// OPEN | REMINDED | RECOVERED | LOST
+  status         String    @default("OPEN")
+  orderId        String?
+  remindedAt     DateTime?
+  lastActivityAt DateTime  @default(now())
+  createdAt      DateTime  @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, status, lastActivityAt])
+}
+
+/// A product review from the website or added by the shop. Shown on the product page once approved.
+model Review {
+  id          String   @id @default(uuid())
+  workspaceId String
+  productId   String
+  orderId     String?
+  name        String
+  phone       String?
+  rating      Int
+  text        String?
+  /// PENDING | APPROVED | HIDDEN
+  status      String   @default("PENDING")
+  reply       String?
+  verified    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, status])
+  @@index([productId, status])
+}
+
+/// Block list and allow list for checkout: phone numbers, emails and IP addresses.
+model CustomerList {
+  id          String   @id @default(uuid())
+  workspaceId String
+  /// block | allow
+  list        String
+  /// phone | email | ip
+  kind        String   @default("phone")
+  value       String
+  reason      String?
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, kind, value])
+  @@index([workspaceId, list])
 }

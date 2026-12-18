@@ -28,7 +28,7 @@
     }
     if (raw) return res;
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.message || `Request failed (${res.status})`);
+    if (!res.ok) { const e = new Error(data.message || `Request failed (${res.status})`); e.status = res.status; throw e; }
     return data;
   }
   const get = (p) => call("GET", p);
@@ -48,7 +48,7 @@
   // ---------- mapping API -> prototype shape ----------
   // Channel keys come from the backend's platform list (GET /channels/platforms): MESSENGER -> "messenger".
   const chKey = (type) => (type ? String(type).toLowerCase() : undefined);
-  const STATUS = { PENDING: "Pending", CONFIRMED: "Confirmed", PICKUP_BOOKED: "Pickup booked", IN_TRANSIT: "In transit", DELIVERED: "Delivered", RETURNED: "Returned", CANCELLED: "Cancelled" };
+  const STATUS = { UNPROCESSED: "Unprocessed", PENDING: "Pending", ON_HOLD: "On hold", CONFIRMED: "Confirmed", PACKING: "Packing", PICKUP_BOOKED: "Pickup booked", IN_TRANSIT: "In transit", DELIVERED: "Delivered", RETURNED: "Returned", CANCELLED: "Cancelled" };
   const STATUS_BACK = Object.fromEntries(Object.entries(STATUS).map(([k, v]) => [v, k]));
   const PAY = { COD: "Cash on delivery", BKASH: "bKash", NAGAD: "Nagad", CARD: "Card" };
   const STAGE = { NEW: "New", CONTACTED: "Contacted", QUALIFIED: "Qualified", WON: "Won", LOST: "Lost" };
@@ -96,6 +96,7 @@
       paymentStatus: o.paymentStatus, due: taka(o.duePaisa ?? 0), source: o.source || "ONLINE", phone: o.phone,
       via: o.via || "manual", links: o.links || [], profit: taka(o.profitPaisa ?? 0), margin: o.marginPct, costKnown: o.costKnown, contactId: o.contactId,
       courierFee: taka(o.courierFeePaisa ?? 0), discount: taka(o.discountPaisa ?? 0), statusKey: o.status, createdAt: o.createdAt,
+      holdReason: o.holdReason, followUpAt: o.followUpAt, duplicateOfId: o.duplicateOfId, refundDue: taka(o.refundDuePaisa ?? 0), ad: o.ad,
     };
   }
 
@@ -108,8 +109,12 @@
       if (day !== lastDay) { out.push({ day }); lastDay = day; }
       if (m.type === "ORDER_CARD" && m.order) { out.push({ order: String(m.order.number), linkReason: m.meta && m.meta.linkReason, time: hhmm(m.createdAt) }); continue; }
       const ad = m.meta && m.meta.referral && m.meta.referral.adTitle;
+      const media = Array.isArray(m.media) ? m.media : [];
+      const audio = m.type === "AUDIO" || media.some((a) => a && (a.type === "audio" || a.type === "voice" || String(a.mime || "").startsWith("audio/")));
+      const voice = audio ? media.find((a) => a && (a.type === "audio" || a.type === "voice" || String(a.mime || "").startsWith("audio/"))) || {} : null;
       out.push({
-        from: m.from, lang: m.lang || undefined, text: m.text || `[${m.type.toLowerCase()}]`, time: hhmm(m.createdAt),
+        from: m.from, lang: m.lang || undefined, text: m.text || (audio ? "" : `[${m.type.toLowerCase()}]`), time: hhmm(m.createdAt),
+        audio, seconds: voice ? voice.duration || null : null, transcript: (m.meta && m.meta.transcript) || null,
         latency: m.from === "ai" ? (m.latencyMs || 1000) / 1000 : undefined, by: m.authorId ? team[m.authorId] || "you" : undefined,
         ad: ad ? `Ad: ${ad}` : undefined, status: m.status, _id: m.id,
       });
@@ -117,15 +122,19 @@
     return out;
   }
 
+  // A team member with limited access gets "not allowed" from some lists. Those screens are hidden for them,
+  // so an empty list stands in and the rest of the app still loads.
+  const soft = (p, empty) => get(p).catch((err) => { if (err.status === 403) return empty; throw err; });
   async function load() {
     const [me, ws, members, convList, orders, comments, leads, dash, products, zones, knowledge, ai, channels, platforms] = await Promise.all([
-      get("/auth/me"), get("/workspace"), get("/workspace/members"), get("/conversations?limit=50"), get("/orders?limit=100"),
-      get("/comments?limit=50"), get("/leads"), get("/dashboard?period=7d"), get("/products"), get("/delivery-zones"),
-      get("/ai/knowledge"), get("/ai/settings"), get("/channels"), get("/channels/platforms"),
+      get("/auth/me"), get("/workspace"), soft("/workspace/members", { members: [], invites: [] }), soft("/conversations?limit=50", { items: [] }), soft("/orders?limit=100", { items: [] }),
+      soft("/comments?limit=50", { posts: [] }), soft("/leads", { stages: [] }), soft("/dashboard?period=7d", null), soft("/products", []), soft("/delivery-zones", []),
+      soft("/ai/knowledge", []), soft("/ai/settings", {}), soft("/channels", []), get("/channels/platforms"),
     ]);
     const tagDefs = await get("/tags").catch(() => []);
     const team = Object.fromEntries(members.members.map((m) => [m.userId, m.name]));
     const details = await Promise.all(convList.items.map(async (c) => [await get(`/conversations/${c.id}`), await get(`/conversations/${c.id}/messages?limit=50`)]));
+    const transcriber = (details[0] && details[0][1].transcriber) || "demo";
     const allOrders = orders.items.map((o) => mapOrder(o, team));
 
     const conversations = details.map(([c, msgs]) => ({
@@ -142,7 +151,7 @@
     // Orders shown as cards in a chat must exist in D.orders even if older than the list page.
     const missing = new Set();
     conversations.forEach((c) => c.messages.forEach((m) => m.order && !allOrders.some((o) => o.id === m.order) && missing.add(m.order)));
-    for (const n of missing) allOrders.push(mapOrder(await get(`/orders/${n}`), team));
+    for (const n of missing) { const o = await get(`/orders/${n}`).catch(() => null); if (o) allOrders.push(mapOrder(o, team)); }
 
     const productList = products.map((p) => ({ name: p.name, stock: p.stock }));
     const simulated = { fallback: { lang: "bn-Latn", text: "Ache?" } };
@@ -150,7 +159,9 @@
 
     const zoneSorted = zones.slice().sort((a, b) => a.chargePaisa - b.chargePaisa);
     return {
-      workspace: { name: ws.name, place: ws.place || "" },
+      workspace: { name: ws.name, place: ws.place || "", currency: ws.currency, country: ws.country },
+      // What this person may open and change (owner: everything). app.js hides the rest of the menu.
+      role: ws.role, access: ws.access || null, customAccess: !!ws.customAccess, transcriber,
       me: { name: me.name, initials: initials(me.name) },
       team: members.members.map((m) => m.name),
       teamMembers: members.members.map((m) => ({ id: m.userId, name: m.name })),
@@ -173,7 +184,7 @@
         comments: p.comments.map((k) => ({ id: k.id, name: k.name, lang: k.lang || "en", text: k.text, category: k.category || "Other", reply: k.reply || "", state: { REPLIED: "replied", HIDDEN: "hidden", REVIEW: "review", NEW: "review" }[k.state] || "review", time: shortTime(k.createdAt) })),
       })),
       leads: leads.stages.flatMap((s) => s.items.map((l) => ({ _id: l.id, name: l.name, channel: chKey(l.channel) || "web", source: l.source || "", stage: STAGE[l.stage], owner: l.owner === "AI" ? "AI" : l.owner.split(" ")[0], note: l.note || "" }))),
-      week: dash.series.map((d) => [d.weekday, d.ai, d.human, d.day]),
+      week: dash ? dash.series.map((d) => [d.weekday, d.ai, d.human, d.day]) : [],
       dashboard: dash,
       knowledge: knowledge.map((k) => ({ id: k.id, detail: k.detail || k.url || "", error: k.error || "", title: k.title, type: { CATALOG: "Live from Store", TEXT: "Text", FILE: "File", WEBSITE: "Website" }[k.type], status: { SYNCED: "Synced", INDEXED: "Indexed", INDEXING: "Indexing", PENDING: "Indexing", FAILED: "Failed" }[k.status], updated: k.updatedAt ? dayName(k.updatedAt) : "Live" })),
       aiSettings: ai,
@@ -324,7 +335,7 @@
     window.DATA = data;
     paintShell(data);
     // modules.js registers the newer screens before app.js draws the first page.
-    for (const src of ["modules.js", "modules2.js", "modules3.js"]) await new Promise((res) => { const m = document.createElement("script"); m.src = src; m.onload = m.onerror = res; document.body.appendChild(m); });
+    for (const src of ["modules.js", "modules2.js", "modules3.js", "modules4.js"]) await new Promise((res) => { const m = document.createElement("script"); m.src = src; m.onload = m.onerror = res; document.body.appendChild(m); });
     const app = document.createElement("script");
     app.src = "app.js";
     document.body.appendChild(app);

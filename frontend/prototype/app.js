@@ -14,13 +14,18 @@
   const fail = (err) => toast(err && err.message ? err.message : "Something went wrong. Try again.");
 
   /* ---------- navigation ---------- */
-  const NAV = [
-    { label: "Conversations", items: [["messages", "Messages", "i-inbox"], ["comments", "Comments", "i-comment"]] },
-    { label: "Sell", items: [["orders", "Orders", "i-box"], ["pos", "Point of sale", "i-register"], ["leads", "Leads", "i-lead"], ["inventory", "Inventory", "i-stack"], ["website", "Website", "i-globe"]] },
+  const NAV_ALL = [
+    { label: "Conversations", items: [["messages", "Messages", "i-inbox"], ["comments", "Comments", "i-comment"], ["inquiries", "Inquiries", "i-mail"], ["calls", "Call center", "i-phone"]] },
+    { label: "Sell", items: [["orders", "Orders", "i-box"], ["refunds", "Refunds and exchanges", "i-swap"], ["pos", "Point of sale", "i-register"], ["leads", "Leads", "i-lead"], ["carts", "Abandoned carts", "i-cart"], ["inventory", "Inventory", "i-stack"], ["outlets", "Outlets and stock", "i-pin"], ["reviews", "Reviews", "i-star"], ["website", "Website", "i-globe"]] },
     { label: "Grow", items: [["ads", "Ads manager", "i-megaphone"], ["posts", "Posts", "i-post"], ["automation", "Automation", "i-flow"]] },
-    { label: "Understand", items: [["dashboard", "Dashboard", "i-grid"], ["reports", "Profit and loss", "i-chart"], ["accounts", "Monthly books", "i-book"], ["calls", "Call center", "i-phone"]] },
-    { label: "Workspace", items: [["channels", "Channels", "i-plug"], ["team", "Team and payroll", "i-users"], ["store", "Couriers and payments", "i-store"], ["settings", "AI and brand voice", "i-gear"]] }
+    { label: "Understand", items: [["dashboard", "Dashboard", "i-grid"], ["reports", "Profit and loss", "i-chart"], ["accounts", "Monthly books", "i-book"]] },
+    { label: "Workspace", items: [["channels", "Channels", "i-plug"], ["users", "Users and permissions", "i-shield"], ["team", "Team and payroll", "i-users"], ["checkout", "Checkout and blocking", "i-filter"], ["store", "Couriers and payments", "i-store"], ["data", "Import and export", "i-down"], ["settings", "AI and brand voice", "i-gear"]] }
   ];
+  // Which access module each page belongs to (backend services/permissions.ts). Pages a member can't open are hidden.
+  const MODULE_OF = { messages: "inbox", comments: "comments", inquiries: "inquiries", calls: "calls", orders: "orders", refunds: "orders", pos: "pos", leads: "customers", carts: "carts", inventory: "products", outlets: "products", reviews: "products", website: "website", ads: "ads", posts: "posts", automation: "automation", reports: "reports", accounts: "reports", channels: "channels", users: "users", team: "team", checkout: "settings", store: "settings", data: "data", settings: "settings" };
+  const canOpen = (key) => { const a = D.access; const m = MODULE_OF[key]; return !a || !m || (a.modules[m] || "none") !== "none"; };
+  const NAV = NAV_ALL.map((g) => ({ ...g, items: g.items.filter(([k]) => canOpen(k)) })).filter((g) => g.items.length);
+  const homeKey = () => (canOpen("messages") ? "messages" : (NAV[0] && NAV[0].items[0] ? NAV[0].items[0][0] : "dashboard"));
   const unreadTotal = () => D.conversations.reduce((n, c) => n + c.unread, 0);
   const reviewTotal = () => D.posts.flatMap((p) => p.comments).filter((k) => k.state === "review").length;
 
@@ -37,7 +42,7 @@
   function parse() {
     const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
     const parts = path.split("/").filter(Boolean);
-    return { mod: parts[0] || "messages", id: parts[1], q: new URLSearchParams(query || "") };
+    return { mod: parts[0] || homeKey(), id: parts[1], q: new URLSearchParams(query || "") };
   }
 
   async function route() {
@@ -46,7 +51,7 @@
     closeNav();
     const screens = { messages: inbox, comments, orders, leads, dashboard, settings };
     // A newer screen in window.SCREENS replaces the built-in one (Comments lives in modules3.js).
-    const fn = (window.SCREENS && window.SCREENS[r.mod]) || screens[r.mod] || later;
+    const fn = !canOpen(r.mod) ? noAccess : (window.SCREENS && window.SCREENS[r.mod]) || screens[r.mod] || later;
     if (!state.loaded.has(r.mod)) {
       main.innerHTML = skeletonPage(r.mod);
       state.loaded.add(r.mod);
@@ -56,7 +61,10 @@
     fn(r);
     document.title = `${titleOf(r.mod)}, Dakghor prototype`;
   }
-  const titleOf = (m) => NAV.flatMap((g) => g.items).find((i) => i[0] === m)?.[1] || "Messages";
+  const titleOf = (m) => NAV_ALL.flatMap((g) => g.items).find((i) => i[0] === m)?.[1] || "Messages";
+  function noAccess() {
+    main.innerHTML = `<div class="page"><div class="empty"><h2>You don't have access to this page</h2><p>The owner decides what each login can open. Ask them if you need it.</p><p><a class="btn btn--quiet btn--sm" href="#/${homeKey()}">Go to your start page</a></p></div></div>`;
+  }
 
   function skeletonPage(mod) {
     if (mod === "messages") return `<div class="inbox"><div class="list"><div class="list__head"><div class="skeleton"><i style="width:40%"></i></div></div><div></div><div>${Array.from({ length: 7 }, () => `<div class="skel-row"><b></b><div class="skeleton"><i></i><i></i></div></div>`).join("")}</div></div><div class="thread"></div><aside class="details"><div class="skeleton"><i></i><i></i><i></i></div></aside></div><span class="visually-hidden" role="status">Loading conversations</span>`;
@@ -66,7 +74,7 @@
   /* ---------- inbox ---------- */
   const FILTERS = [["all", "All"], ["unread", "Unread"], ["awaiting", "Awaiting"], ["orders", "Orders"]];
   const filterFn = { all: () => true, unread: (c) => c.unread > 0, awaiting: (c) => c.awaiting, orders: (c) => c.tag === "Order" };
-  const lastText = (c) => { const m = [...c.messages].reverse().find((x) => x.text && x.from !== "system"); return m ? (m.from === "ai" ? "AI: " : m.from === "human" ? "You: " : "") + m.text : ""; };
+  const lastText = (c) => { const m = [...c.messages].reverse().find((x) => (x.text || x.audio) && x.from !== "system"); return m ? (m.from === "ai" ? "AI: " : m.from === "human" ? "You: " : "") + (m.audio ? `🎤 ${m.transcript ? m.transcript.text : "Voice message"}` : m.text) : ""; };
 
   function inbox(r) {
     const f = r.q.get("f") || "all";
@@ -128,6 +136,7 @@
     if (m.order) return slipHtml(D.orders.find((o) => o.id === m.order), isNew, m.linkReason);
     if (m.from === "system") return `<div class="msg msg--system"${nw}>${icon("i-alert", 14)}<span>${esc(m.text)}</span></div>`;
     const lang = m.lang ? ` lang="${m.lang}"` : "";
+    if (m.from === "customer" && m.audio) return `<div class="msg msg--in"${nw}>${m.ad ? `<span class="msg__ad">${icon("i-post", 12)}${esc(m.ad)}</span>` : ""}${window.DK && window.DK.voiceBubble ? window.DK.voiceBubble(m) : `<div class="bubble">${icon("i-mic", 14)} Voice message</div>`}<span class="msg__meta">${esc(m.time)}</span></div>`;
     if (m.from === "customer") return `<div class="msg msg--in"${nw}>${m.ad ? `<span class="msg__ad">${icon("i-post", 12)}${esc(m.ad)}</span>` : ""}<div class="bubble"${lang}>${esc(m.text)}</div><span class="msg__meta">${esc(m.time)}</span></div>`;
     const meta = m.from === "ai"
       ? `<span class="ai">Replied automatically in <span class="fig">${(m.latency || 1).toFixed(1)}&nbsp;s</span></span><span>at ${esc(m.time)}</span>${icon("i-checks", 14)}`

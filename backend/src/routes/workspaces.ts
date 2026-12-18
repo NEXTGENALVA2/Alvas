@@ -35,7 +35,7 @@ export default async function workspaceRoutes(app: FastifyInstance) {
       prisma.comment.count({ where: { workspaceId: id, state: "REVIEW" } }),
       prisma.notification.count({ where: { workspaceId: id, readAt: null, OR: [{ userId: null }, { userId: req.ctx.userId }] } }),
     ]);
-    return { ...ws, role: req.ctx.role, credits, badges: { messages: unread._sum.unreadCount ?? 0, comments: review, notifications } };
+    return { ...ws, role: req.ctx.role, access: req.ctx.perms, customAccess: req.ctx.custom, credits, badges: { messages: unread._sum.unreadCount ?? 0, comments: review, notifications } };
   });
 
   r.patch(

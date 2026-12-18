@@ -45,14 +45,24 @@
   SCREENS.pos = async () => {
     loading("Loading the counter");
     try {
-      const [products, shift] = await Promise.all([API.get("/products?active=true"), API.get("/pos/shifts/current")]);
+      const [products, shift, locs] = await Promise.all([API.get("/products?active=true"), API.get("/pos/shifts/current"), API.get("/locations").catch(() => [])]);
       pos.products = products; pos.shift = shift;
+      // The outlet this counter sells from: its stock goes down with each sale. Remembered on this computer.
+      pos.locations = locs.filter((l) => l.active !== false);
+      const saved = localStorage.getItem("dk_outlet");
+      pos.outlet = pos.locations.some((l) => l.id === saved) ? saved : (pos.locations.find((l) => l.isDefault) || pos.locations[0] || {}).id || null;
     } catch (e) { fail(e); }
     if (stale("pos")) return;
     drawPos();
     setTimeout(() => $("#pos-scan")?.focus(), 50);
   };
 
+  /** Units at the outlet this counter sells from (the whole stock when the shop has one outlet or hasn't split it yet). */
+  const posStock = (p, v) => {
+    const levels = (v || p).levels || {};
+    if (!pos.outlet || !pos.locations || pos.locations.length < 2 || !Object.keys(p.levels || {}).length && !(p.variants || []).some((x) => Object.keys(x.levels || {}).length)) return (v || p).stock;
+    return levels[pos.outlet] || 0;
+  };
   function drawPos() {
     const t = posTotals();
     const f = pos.filter.toLowerCase();
@@ -60,6 +70,7 @@
     const s = pos.shift;
     main().innerHTML = `<div class="page pos-page">
       ${head("Point of sale", "Sell at the counter. Stock, profit and the cash drawer update with every sale.", `
+        ${pos.locations && pos.locations.length > 1 ? `<label class="visually-hidden" for="pos-outlet">Selling from</label><select id="pos-outlet" class="select select--sm" title="The outlet this counter sells from">${pos.locations.map((l) => `<option value="${l.id}" ${l.id === pos.outlet ? "selected" : ""}>${esc(l.name)}</option>`).join("")}</select>` : ""}
         ${s ? `<span class="chip chip--ink">${icon("i-register", 12)}${esc(s.shift.register)} open, ${s.salesCount} sales, ${tk(s.salesPaisa)}</span><button class="btn btn--quiet btn--sm" type="button" data-close-shift>Close register</button>`
           : `<button class="btn btn--quiet btn--sm" type="button" data-open-shift>Open register</button>`}
         <a class="btn btn--plain btn--sm" href="#/orders">Today's sales in Orders</a>`)}
@@ -73,7 +84,7 @@
           <div class="pos__grid">${list.map((p) => `
             <button class="pos__tile" type="button" data-pick="${p.id}" ${p.stock <= 0 && !p.variants.some((v) => v.stock > 0) ? "disabled" : ""}>
               <span class="pos__tile-name">${esc(p.name)}</span>
-              <span class="pos__tile-meta"><span class="fig">${tk(p.pricePaisa)}</span><span class="${p.stock <= 5 ? "low" : ""}">${p.variants.length ? `${p.variants.length} options` : `${p.stock} left`}</span></span>
+              <span class="pos__tile-meta"><span class="fig">${tk(p.pricePaisa)}</span><span class="${posStock(p) <= 5 ? "low" : ""}">${p.variants.length ? `${p.variants.length} options` : `${posStock(p)} left${pos.locations && pos.locations.length > 1 ? " here" : ""}`}</span></span>
             </button>`).join("") || `<div class="empty"><h2>No products match</h2><p>Add products in Inventory, or clear the search.</p></div>`}</div>
         </section>
         <section class="pos__ticket" aria-label="Current sale">
@@ -128,6 +139,7 @@
   }
 
   function bindPos() {
+    $("#pos-outlet")?.addEventListener("change", (e) => { pos.outlet = e.target.value; localStorage.setItem("dk_outlet", pos.outlet); drawPos(); toast(`Selling from ${e.target.selectedOptions[0].textContent}.`); });
     const m = main();
     const scan = $("#pos-scan");
     scan.addEventListener("input", debounce(() => { pos.filter = scan.value; const at = scan.selectionStart; drawPos(); const n = $("#pos-scan"); n.focus(); n.setSelectionRange(at, at); }, 200));
@@ -169,6 +181,7 @@
           discount: Number(pos.discount) || 0, taxPercent: Number(pos.tax) || 0,
           payments: pos.payments.filter((p) => Number(p.amount) > 0).map((p) => ({ method: p.method, amount: Number(p.amount) })),
           customer: pos.customer.phone || pos.customer.name ? pos.customer : null, allowDue: pos.allowDue,
+          locationId: pos.outlet || undefined,
         });
         pos.last = r;
         Object.assign(pos, { cart: [], discount: 0, tax: 0, payments: [{ method: "cash", amount: "" }], customer: { name: "", phone: "" }, allowDue: false });
@@ -713,6 +726,7 @@
         <label class="visually-hidden" for="wb-page">Page</label>
         <select id="wb-page" class="select">${s.pages.map((x) => `<option value="${x.id}" ${x.id === wb.pageId ? "selected" : ""}>${esc(x.title)} (${esc(x.path)})</option>`).join("")}</select>
         <button class="btn btn--plain btn--sm" type="button" data-add-page>${icon("i-plus", 14)}Page</button>
+        ${window.DK && window.DK.designImport ? `<button class="btn btn--plain btn--sm" type="button" data-design-import title="Make this page from a Dribbble shot, a website or a screenshot">${icon("i-globe", 14)}Import a design</button>` : ""}
         <span class="builder__spacer"></span>
         <button class="icon-btn" type="button" data-undo aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)" ${(wb.hist || []).length ? "" : "disabled"}>${icon("i-undo", 16)}</button><button class="icon-btn" type="button" data-redo aria-label="Redo (Ctrl+Shift+Z)" title="Redo (Ctrl+Shift+Z)" ${(wb.fut || []).length ? "" : "disabled"}>${icon("i-redo", 16)}</button>
         <div class="seg" role="group" aria-label="Preview size"><button type="button" data-dev="desktop" aria-pressed="${wb.device === "desktop"}">Computer</button><button type="button" data-dev="mobile" aria-pressed="${wb.device === "mobile"}">Phone</button></div>
@@ -891,6 +905,16 @@
     $("[data-undo]").addEventListener("click", () => undoRedo(-1));
     $("[data-redo]").addEventListener("click", () => undoRedo(1));
     $("[data-add-page]").addEventListener("click", addPageDialog);
+    // Design import (modules4.js) proposes a theme and blocks; applying them goes through the normal undo history.
+    $("[data-design-import]")?.addEventListener("click", () => window.DK.designImport({
+      site: wb.site, page: page(),
+      apply: ({ theme, blocks, mode }) => {
+        snap();
+        if (theme) { wb.site.theme = { ...wb.site.theme, ...theme }; saveTheme(); }
+        if (blocks) wb.blocks = mode === "append" ? wb.blocks.concat(blocks) : blocks;
+        wb.sel = null; setStatus("saving"); savePage(); drawBuilder();
+      },
+    }));
     $("[data-publish]").addEventListener("click", async (e) => {
       const b = e.currentTarget; b.disabled = true; b.setAttribute("aria-busy", "true");
       try {

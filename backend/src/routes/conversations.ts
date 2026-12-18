@@ -2,7 +2,8 @@ import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.ts";
-import { badRequest, notFound } from "../lib/errors.ts";
+import { badRequest, forbidden, notFound } from "../lib/errors.ts";
+import { fetchAudio, transcribeMessage, transcribeProvider } from "../services/transcribe.ts";
 import { emitToWorkspace } from "../lib/realtime.ts";
 import { enqueue } from "../lib/queue.ts";
 import { randomToken } from "../lib/crypto.ts";
@@ -75,9 +76,12 @@ export default async function conversationRoutes(app: FastifyInstance) {
     async (req) => {
       const { filter, q, channel, channelId, label, tag, assignee, cursor, limit } = req.query;
       const ws = req.ctx.workspaceId;
+      // "Only chats assigned to them": the member sees their own chats plus the ones nobody has picked up yet.
+      const mine: Prisma.ConversationWhereInput = req.ctx.perms.flags.onlyAssignedChats ? { OR: [{ assigneeId: req.ctx.userId }, { assigneeId: null }] } : {};
       const where: Prisma.ConversationWhereInput = {
         workspaceId: ws,
         contact: { deletedAt: null },
+        AND: [mine],
         ...(filter === "unread" ? { unreadCount: { gt: 0 } } : {}),
         ...(filter === "awaiting" ? { awaitingHuman: true } : {}),
         ...(filter === "orders" ? { label: "ORDER" } : {}),
@@ -104,10 +108,10 @@ export default async function conversationRoutes(app: FastifyInstance) {
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       });
       const [all, unread, awaiting, orders] = await Promise.all([
-        prisma.conversation.count({ where: { workspaceId: ws, contact: { deletedAt: null } } }),
-        prisma.conversation.count({ where: { workspaceId: ws, contact: { deletedAt: null }, unreadCount: { gt: 0 } } }),
-        prisma.conversation.count({ where: { workspaceId: ws, contact: { deletedAt: null }, awaitingHuman: true } }),
-        prisma.conversation.count({ where: { workspaceId: ws, contact: { deletedAt: null }, label: "ORDER" } }),
+        prisma.conversation.count({ where: { workspaceId: ws, contact: { deletedAt: null }, ...mine } }),
+        prisma.conversation.count({ where: { workspaceId: ws, contact: { deletedAt: null }, ...mine, unreadCount: { gt: 0 } } }),
+        prisma.conversation.count({ where: { workspaceId: ws, contact: { deletedAt: null }, ...mine, awaitingHuman: true } }),
+        prisma.conversation.count({ where: { workspaceId: ws, contact: { deletedAt: null }, ...mine, label: "ORDER" } }),
       ]);
       return {
         items: rows.slice(0, limit).map(row),
@@ -121,6 +125,7 @@ export default async function conversationRoutes(app: FastifyInstance) {
   r.get("/conversations/:id", { onRequest: [app.member()], schema: { tags: ["inbox"], params: IdParam } }, async (req) => {
     const c = await prisma.conversation.findFirst({ where: { id: req.params.id, workspaceId: req.ctx.workspaceId }, include: listInclude });
     if (!c) throw notFound("Conversation");
+    if (req.ctx.perms.flags.onlyAssignedChats && c.assigneeId && c.assigneeId !== req.ctx.userId) throw forbidden("This chat is assigned to someone else");
     const [messages, orders, notes] = await Promise.all([
       prisma.message.count({ where: { conversation: { contactId: c.contactId }, deletedAt: null, senderType: { not: "SYSTEM" } } }),
       prisma.order.count({ where: { contactId: c.contactId, deletedAt: null, status: { notIn: ["CANCELLED"] } } }),
@@ -224,6 +229,8 @@ export default async function conversationRoutes(app: FastifyInstance) {
           createdAt: m.createdAt,
         })),
         olderCursor: rows.length > req.query.limit ? page[0]?.id ?? null : null,
+        /** Which speech-to-text service the Transcribe button uses: openai, deepgram, or demo (no key set). */
+        transcriber: transcribeProvider(),
       };
     },
   );
@@ -321,6 +328,19 @@ export default async function conversationRoutes(app: FastifyInstance) {
   r.delete("/tags/:id", { onRequest: [app.member("ADMIN")], schema: { tags: ["inbox"], params: IdParam } }, async (req) => deleteTag(req.ctx.workspaceId, req.params.id));
 
   // ---- message actions ----
+  /** Turn a customer's voice message into text, shown under the recording. */
+  r.post("/messages/:id/transcribe", { onRequest: [app.member("AGENT")], schema: { tags: ["inbox"], params: IdParam, body: z.object({ again: z.boolean().optional() }).nullish() } }, async (req) =>
+    transcribeMessage(req.ctx.workspaceId, req.params.id, req.ctx.userId, !!req.body?.again),
+  );
+
+  /** The voice recording itself, streamed through the backend because WhatsApp and Telegram links need the page token. */
+  r.get("/messages/:id/audio", { onRequest: [app.member()], schema: { tags: ["inbox"], params: IdParam } }, async (req, reply) => {
+    const m = await prisma.message.findFirst({ where: { id: req.params.id, workspaceId: req.ctx.workspaceId } });
+    if (!m) throw notFound("Message");
+    const audio = await fetchAudio(m);
+    return reply.type(audio.mime).header("cache-control", "private, max-age=3600").send(audio.bytes);
+  });
+
   r.post("/messages/:id/retry", { onRequest: [app.member("AGENT")], schema: { tags: ["inbox"], params: IdParam } }, async (req) => {
     const m = await prisma.message.findFirst({ where: { id: req.params.id, workspaceId: req.ctx.workspaceId } });
     if (!m) throw notFound("Message");
