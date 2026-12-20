@@ -1,6 +1,6 @@
 # Dakghor Backend
 
-Dakghor এর backend: Messenger, Instagram, WhatsApp, Telegram আর Website chat এর সব message এক inbox এ আসে, AI বাংলা / English / Banglish এ reply দেয়, order নেয়, দোকানের দেশ অনুযায়ী courier book করে (বাংলাদেশে এখন Steadfast)। Frontend prototype (`design/prototype`) এর প্রতিটা screen এর জন্য API আছে।
+Dakghor এর backend: Messenger, Instagram, WhatsApp, Telegram আর Website chat এর সব message এক inbox এ আসে, AI বাংলা / English / Banglish এ reply দেয়, order নেয়, দোকানের দেশ অনুযায়ী courier book করে (বাংলাদেশে এখন Steadfast)। Frontend (`../frontend`, Next.js) এর প্রতিটা screen এর জন্য API আছে।
 
 ## Stack (কেন এটা)
 
@@ -15,12 +15,13 @@ Dakghor এর backend: Messenger, Instagram, WhatsApp, Telegram আর Website 
 
 ## চালানো (৫ ধাপ)
 
-Node.js 22+ আর Docker লাগবে (অথবা নিজের PostgreSQL)।
+সবচেয়ে সহজ: repo এর root থেকে `npm run setup` আর `npm run dev` ([SETUP.md](../SETUP.md)), Docker লাগে না। শুধু backend হাতে চালাতে চাইলে Docker (অথবা নিজের PostgreSQL) দিয়ে:
 
 ```bash
 npm install
 cp .env.example .env                 # দরকার হলে মান বদলান
 docker compose up -d postgres redis  # database আর Redis চালু
+npx prisma generate                  # Prisma client তৈরি
 npx prisma migrate deploy            # table তৈরি
 npm run db:seed                      # prototype এর sample data
 npm run dev                          # http://localhost:4000
@@ -81,9 +82,9 @@ src/jobs/                background job (webhook, AI reply, পাঠানো, 
 public/widget.js         website chat widget
 ```
 
-## যা এখনো বাকি (পরের phase)
+## যা এখনো বাকি
 
-Posts / scheduler, Marketing broadcast, Call center, Billing (bKash / SSLCommerz), Pathao ও RedX, email পাঠানো (invite ও password reset link এখন log এ আসে), PDF knowledge file পড়া, vector search (এখন Postgres full-text search)। Prototype এও এগুলো "later" হিসেবে আছে।
+Email পাঠানো (password reset link এখন log এ আসে), PDF knowledge file পড়া, vector search (এখন Postgres full-text search), আর automated test।
 
 ## আন্তর্জাতিক courier gateway
 

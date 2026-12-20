@@ -39,8 +39,8 @@ const schema = z.object({
   META_VERIFY_TOKEN: z.string().default("dakghor-verify"),
   META_GRAPH_VERSION: z.string().default("v23.0"),
   TELEGRAM_WEBHOOK_SECRET: z.string().optional(),
-  /** Where the dashboard runs: OAuth logins return here. */
-  FRONTEND_URL: z.string().default("http://localhost:4173"),
+  /** Where the dashboard runs. OAuth logins, invite links and password reset links open here. */
+  FRONTEND_URL: z.string().default("http://localhost:3000"),
   /** Requests per minute per address. The dashboard loads every open chat on each refresh (about 120 requests). */
   RATE_LIMIT_MAX: z.coerce.number().int().min(60).default(1000),
   /**

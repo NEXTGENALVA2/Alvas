@@ -22,7 +22,7 @@ export default async function posRoutes(app: FastifyInstance) {
       where: { workspaceId: req.ctx.workspaceId, active: true, OR: [{ barcode: code }, { sku: { equals: code, mode: "insensitive" } }, { variants: { some: { OR: [{ barcode: code }, { sku: { equals: code, mode: "insensitive" } }] } } }] },
       include: { variants: true },
     });
-    if (!p) throw notFound(`Nothing with code ${code}`);
+    if (!p) throw notFound(`Code ${code}`);
     const v = p.variants.find((x) => x.barcode === code || x.sku?.toLowerCase() === code.toLowerCase()) ?? null;
     return { product: p, variant: v };
   });

@@ -166,7 +166,7 @@ export default async function channelRoutes(app: FastifyInstance) {
     "/channels/oauth/:type/callback",
     { schema: { tags: ["channels"], params: z.object({ type: z.enum(TYPES) }), querystring: z.object({ code: z.string().optional(), state: z.string().optional(), error: z.string().optional(), error_description: z.string().optional() }) } },
     async (req, reply) => {
-      const back = (q: Record<string, string>) => reply.redirect(`${env.FRONTEND_URL.replace(/\/$/, "")}/#/channels?${new URLSearchParams(q)}`);
+      const back = (q: Record<string, string>) => reply.redirect(`${env.FRONTEND_URL.replace(/\/$/, "")}/channels?${new URLSearchParams(q)}`);
       const { type } = req.params;
       const label = PLATFORM[type].label;
       if (req.query.error) return back({ oauthError: `${label}: ${req.query.error_description || req.query.error}` });

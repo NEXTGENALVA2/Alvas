@@ -1,0 +1,182 @@
+@import "tailwindcss" source(none);
+@source "../**/*.{ts,tsx}";
+
+/* Dakghor design tokens: warm paper, dark ink, one coral accent. Tailwind turns each one into utilities
+   (bg-paper, text-muted, shadow-stock, rounded-card, text-sm, lg:, ...). */
+@theme {
+  --color-*: initial;
+  --color-white: #fff;
+  --color-black: #000;
+  --color-paper: oklch(97% 0.006 55);
+  --color-paper-2: oklch(94.5% 0.007 55);
+  --color-paper-3: oklch(91.5% 0.009 55);
+  --color-cotton: oklch(98.8% 0.0045 80);
+  --color-desk: oklch(94.3% 0.008 64);
+  --color-ink: oklch(21% 0.012 38);
+  --color-ink-2: oklch(29% 0.013 40);
+  --color-muted: oklch(47% 0.013 45);
+  --color-rule: oklch(87% 0.009 55);
+  --color-rule-2: oklch(81% 0.011 55);
+  --color-board: oklch(22% 0.011 40);
+  --color-board-type: oklch(96.5% 0.006 70);
+  --color-accent: oklch(74% 0.125 30);
+  --color-accent-2: oklch(54% 0.165 29);
+  --color-focus: oklch(54% 0.17 30);
+  --color-paid: oklch(55.5% 0.15 33);
+  --color-error: oklch(52% 0.19 27);
+  --color-success: oklch(46% 0.12 150);
+  --color-warn: oklch(50% 0.12 65);
+  --color-sea: oklch(62% 0.1 200);
+  /* Chart series, in this order. Checked for colour blindness on cotton and paper. */
+  --color-chart-1: oklch(55% 0.115 235);
+  --color-chart-2: oklch(60% 0.17 32);
+  --color-chart-3: oklch(48% 0.13 300);
+  --color-chart-4: oklch(72% 0.14 80);
+
+  --font-sans: var(--font-hanken), var(--font-bangla), ui-sans-serif, system-ui, sans-serif;
+  --font-bn: var(--font-bangla), var(--font-hanken), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), var(--font-bangla), ui-monospace, monospace;
+
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1.35;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.5;
+  --text-base: 1rem;
+  --text-base--line-height: 1.55;
+  --text-lg: 1.2rem;
+  --text-lg--line-height: 1.25;
+  --text-xl: 1.44rem;
+  --text-xl--line-height: 1.2;
+  --text-2xl: 1.728rem;
+  --text-2xl--line-height: 1.12;
+  --text-3xl: 2.074rem;
+  --text-3xl--line-height: 1.08;
+
+  --breakpoint-sm: 40rem;
+  --breakpoint-md: 48rem;
+  --breakpoint-lg: 60rem;
+  --breakpoint-xl: 75rem;
+  --breakpoint-2xl: 84rem;
+
+  --radius-chip: 6px;
+  --radius-input: 6px;
+  --radius-card: 8px;
+  --radius-panel: 12px;
+  --radius-bubble: 14px;
+
+  --shadow-edge: inset 0 1px 0 oklch(100% 0.005 80 / 0.9), inset 0 -1px 0 oklch(32% 0.03 50 / 0.07), 0 0 0 0.5px oklch(32% 0.03 50 / 0.22), 0 1px 0 oklch(32% 0.03 50 / 0.12);
+  --shadow-cast: 6px 5px 10px -6px oklch(32% 0.03 50 / 0.3);
+  --shadow-stock: inset 0 1px 0 oklch(100% 0.005 80 / 0.9), inset 0 -1px 0 oklch(32% 0.03 50 / 0.07), 0 0 0 0.5px oklch(32% 0.03 50 / 0.22), 0 1px 0 oklch(32% 0.03 50 / 0.12), 6px 5px 10px -6px oklch(32% 0.03 50 / 0.3);
+  --shadow-lift: inset 0 1px 0 oklch(100% 0.005 80 / 0.9), inset 0 -1px 0 oklch(32% 0.03 50 / 0.07), 0 0 0 0.5px oklch(32% 0.03 50 / 0.22), 0 1px 0 oklch(32% 0.03 50 / 0.12), 12px 10px 18px -8px oklch(32% 0.03 50 / 0.3);
+  --shadow-groove: inset 1px 1.5px 2px oklch(32% 0.03 50 / 0.16), inset -1px -1px 0 oklch(100% 0.005 80 / 0.9), 0 0 0 0.5px oklch(32% 0.03 50 / 0.2);
+  --shadow-modal: 0 0 0 0.5px oklch(32% 0.03 50 / 0.22), 0 24px 60px -20px oklch(20% 0.02 50 / 0.45);
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+
+  --animate-arrive: arrive 260ms var(--ease-out) both;
+  --animate-shimmer: shimmer 1.2s var(--ease-in-out) infinite alternate;
+  --animate-blink: blink 900ms var(--ease-in-out) infinite;
+
+  @keyframes arrive {
+    from { opacity: 0; transform: translateY(6px); }
+  }
+  @keyframes shimmer {
+    to { opacity: 0.45; }
+  }
+  @keyframes blink {
+    50% { opacity: 0.25; }
+  }
+}
+
+@layer base {
+  /* A plain stack must never grow wider than its parent, or long names push the page sideways. */
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  html {
+    color-scheme: light;
+    scrollbar-color: var(--color-rule-2) transparent;
+    scroll-padding-top: 5rem;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-paper font-sans text-base text-ink antialiased;
+    caret-color: var(--color-accent-2);
+    -webkit-tap-highlight-color: transparent;
+  }
+  h1, h2, h3 {
+    @apply font-semibold tracking-[-0.02em] text-balance;
+  }
+  p { text-wrap: pretty; }
+  [lang="bn"] { font-family: var(--font-bn); line-height: 1.6; }
+  ::selection { background: color-mix(in oklab, var(--color-accent) 30%, transparent); }
+  :focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+  button, summary, select, [role="button"], label:has(input) { cursor: pointer; }
+  :disabled { cursor: not-allowed; }
+  summary::-webkit-details-marker { display: none; }
+  dialog { margin: auto; }
+  fieldset { min-width: 0; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* Numbers that line up in columns. */
+@utility fig {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.94em;
+  letter-spacing: 0;
+}
+
+/* Textured surfaces: order slips and chat bubbles on cotton paper, the chat on a felt desk. */
+@utility surface-cotton {
+  background-color: var(--color-cotton);
+  background-image: linear-gradient(100deg, var(--color-cotton), transparent 45%), url("/cotton.svg");
+}
+@utility surface-desk {
+  background-color: var(--color-desk);
+  background-image: radial-gradient(90% 120% at 0% 20%, var(--color-cotton), transparent 62%), url("/felt.svg");
+}
+
+/* The "Booked" stamp on an order slip. The ink filter is drawn once in the app shell. */
+@utility stamp {
+  display: inline-block;
+  color: var(--color-paid);
+  border: 2px solid currentColor;
+  border-radius: 6px;
+  padding: 2px 4px;
+  font-weight: 600;
+  font-size: var(--text-2xl);
+  line-height: 1;
+  letter-spacing: -0.02em;
+  filter: url("#press");
+  transform: rotate(-7deg);
+}
+
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
+}
+
+/* Spinner after the label of a busy button. */
+@utility busy-ring {
+  &::after {
+    content: "";
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 1.5px solid currentColor;
+    border-right-color: transparent;
+    animation: spin 700ms linear infinite;
+  }
+}

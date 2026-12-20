@@ -4,6 +4,24 @@
 
 মালিক প্রত্যেক কর্মীর জন্য আলাদা login বানাতে পারেন আর ঠিক করে দিতে পারেন কে কোন পাতা দেখবে বা বদলাবে। একাধিক আউটলেট আর গুদামের স্টক আলাদা করে রাখা যায়। অর্ডার কনফার্ম করার জন্য নিজে থেকে কল যায়, ভয়েস মেসেজ লেখায় রূপান্তর হয়, আর বিজ্ঞাপনের খরচ আসল বিক্রির সাথে মিলিয়ে দেখা যায়।
 
+## চালানো
+
+```bash
+git clone https://github.com/NEXTGENALVA2/Alvas.git
+cd Alvas
+npm run setup     # শুধু প্রথমবার: package, .env, database আর demo data
+npm run dev       # http://localhost:3000
+```
+
+Login: `ayesha@example.com` / `password123`। শুধু Node.js 22+ লাগে, Docker লাগে না।
+
+VS Code-এ ধাপে ধাপে, `.env`-এর প্রতিটা মান, সমস্যার সমাধান আর আসল server-এ দেওয়া: **[SETUP.md](SETUP.md)**
+
+| অংশ | যা দিয়ে বানানো | কোথায় |
+|---|---|---|
+| Frontend | Next.js 16, React 19, TypeScript, Tailwind CSS 4, TanStack Query | `frontend/` |
+| Backend | Fastify 5, Prisma 7, PostgreSQL, Socket.IO, BullMQ | `backend/` |
+
 ---
 
 ## এখন পর্যন্ত যা যা করা হয়েছে
@@ -16,6 +34,7 @@
 | `2c1e9cb` | POS, ওয়েবসাইট বিল্ডার, অ্যাডস ম্যানেজার, কল সেন্টার, আরও কুরিয়ার আর পেমেন্ট গেটওয়ে |
 | `662ef9b` | পোস্ট, অটোমেশন আর ওয়েবসাইট বিল্ডার পুরোপুরি কাজ করে; দুই ধরনের ল্যান্ডিং পেজ |
 | `af1bc73` | ১৭টা প্ল্যাটফর্মে পোস্ট, সব স্ক্রিন লাইভ ডেটা থেকে। সাথে চ্যাট-অর্ডার লিংক, অর্ডারপ্রতি লাভ, ট্যাগ, কমেন্ট ফিল্টার, কর্মচারী-বেতন আর মাসের হিসাব |
+| `a9efb24` | কর্মীদের আলাদা login ও অনুমতি, আউটলেটের স্টক, অর্ডারের পুরো workflow, exchange, refund, inquiry, abandoned cart, review, import/export আর অটো কল |
 
 ---
 
@@ -172,7 +191,7 @@
 **Couriers and payments**
 - কুরিয়ার: Steadfast, Pathao, RedX, Paperfly, eCourier, আর অন্য যেকোনো কুরিয়ার (tracking হাতে লেখা)।
 - পেমেন্ট:
-  - বাংলাদেশ: bKash, Nagad, Rocket, SSLCommerz, aamarPay
+  - বাংলাদেশ: bKash, SSLCommerz, aamarPay
   - বিদেশ: Stripe, PayPal, Razorpay
 
 **AI and brand voice**
@@ -182,7 +201,7 @@
 - Playground: কাস্টমারকে পাঠানোর আগে AI-কে প্রশ্ন করে দেখা যায়।
 
 ### ল্যান্ডিং পেজ
-- `frontend/prototype/landing.html`: Dakghor-এর নিজের বিক্রির পাতা।
+- `http://localhost:3000`: Dakghor-এর নিজের বিক্রির পাতা।
 - ওয়েবসাইট বিল্ডারের "Product landing page" টেমপ্লেট: দোকানদার নিজের এক পণ্যের বিজ্ঞাপনের জন্য বানায়।
 
 ---
@@ -225,35 +244,13 @@
 
 ---
 
-## লোকালি চালানো
+## ডেমো
 
-```bash
-# ১. ব্যাকএন্ড
-cd backend
-cp .env.example .env          # DATABASE_URL, JWT সিক্রেট ইত্যাদি বসান
-docker compose up -d db redis # অথবা: npx prisma dev start alvas (লোকাল Postgres)
-npm install
-npx prisma migrate deploy
-npx prisma db seed            # ডেমো ডেটা (আগের সব ডেটা মুছে নতুন করে বানায়)
-npm run dev                   # http://localhost:4000 , API ডক: /docs
-
-# ২. ফ্রন্টএন্ড (আরেকটা টার্মিনালে)
-cd frontend/prototype
-python3 -m http.server 4173   # http://localhost:4173
-```
-
-ডেমো লগইন (সবার পাসওয়ার্ড `password123`):
-
-| ইমেইল | কে | কী দেখতে পায় |
-|---|---|---|
-| `ayesha@example.com` | মালিক | সব কিছু |
-| `care@example.com` | Customer care | চ্যাট, কমেন্ট, অর্ডার, কল, inquiry; পণ্য শুধু দেখা, cost দেখে না |
-| `content@example.com` | Content poster | পোস্ট, কমেন্ট, ওয়েবসাইট; অর্ডার বা টাকার হিসাব না |
-| `counter@example.com` | Sales counter | POS আর স্টক দেখা |
+চালানোর নিয়ম আর চারটা ডেমো login [SETUP.md](SETUP.md)-এ।
 
 ডেমো ডেটায় আছে: ৩টা আউটলেট আর ভাগ করা স্টক, প্রতিটা status-এর অর্ডার, একটা duplicate, hold আর follow-up, একটা অর্ডারে দুটো exchange, রিফান্ড, inquiry, abandoned cart, রিভিউ, block/allow list, অটো কল, আর একটা ভয়েস মেসেজ।
 
-`npx prisma dev` ব্যবহার করলে migrate বা seed চালানোর আগে ব্যাকএন্ড বন্ধ করুন, কারণ ওটা একবারে একটাই সংযোগ নেয়।
+নিজে হাতে migrate বা seed চালানোর আগে ব্যাকএন্ড বন্ধ করুন, কারণ local database একবারে একটাই সংযোগ নেয়।
 
 ওয়েবসাইটের কার্ট, চেকআউট, inquiry আর রিভিউ ফর্মের JavaScript পাতার ভেতরে লেখা থাকে, তাই TypeScript সেগুলো পরীক্ষা করতে পারে না। ওগুলো বদলালে `npm run check:site` চালান।
 
@@ -266,8 +263,11 @@ python3 -m http.server 4173   # http://localhost:4173
 
 ## ফ্রন্টএন্ড আর ব্যাকএন্ড কীভাবে জোড়া
 
-- `frontend/prototype/index.html`-এ `window.DAKGHOR_API` দিয়ে ব্যাকএন্ডের ঠিকানা ঠিক করা হয় (ডিফল্ট `http://localhost:4000`)।
-- `api.js` লগইন করে, সব ডেটা `/api/v1` থেকে আনে আর Socket.IO দিয়ে নিজে থেকে আপডেট করে। `modules.js`, `modules2.js`, `modules3.js` আর `modules4.js` নতুন স্ক্রিনগুলো আঁকে।
+- `frontend/.env.local`-এর `NEXT_PUBLIC_API_URL` ব্যাকএন্ডের ঠিকানা ঠিক করে।
+- প্রতিটা screen `/api/v1` থেকে ডেটা আনে, আর Socket.IO দিয়ে নিজে থেকে আপডেট হয়।
+- `frontend/src/app`-এ পাতার ঠিকানা, `src/features`-এ প্রতিটা screen, `src/components/ui`-এ button, form, table ইত্যাদি, `src/lib`-এ API আর login।
+- `frontend/prototype` হলো পুরনো HTML/JavaScript সংস্করণ, শুধু মিলিয়ে দেখার জন্য রাখা।
+- **SEO:** বিক্রির পাতা আগে থেকে তৈরি HTML হিসেবে যায়, সাথে sitemap, robots, share image আর canonical link। দোকানের ওয়েবসাইটেও sitemap আর Google-এর জন্য দাম, স্টক ও রেটিং-এর তথ্য (JSON-LD) আছে।
 - কোন login কোন পাতা খুলতে পারবে সেটা ব্যাকএন্ড পাঠায়। ফ্রন্টএন্ড সেই অনুযায়ী মেনু আর বাটন লুকায়; বন্ধ পাতায় গেলে "You don't have access" দেখায়।
 - প্ল্যাটফর্মের নাম, আইকন, রং আর যোগ করার ফর্ম ব্যাকএন্ডের `GET /channels/platforms` থেকে আসে। নতুন প্ল্যাটফর্ম যোগ করতে শুধু `backend/src/channels/platforms.ts`-এ একটা entry আর `publishers.ts`-এ একটা adapter লাগে।
 - অন্য ডোমেইন থেকে ফ্রন্টএন্ড চালালে ব্যাকএন্ডের `.env`-এ `CORS_ORIGINS`-এ সেই ঠিকানা যোগ করুন, আর `FRONTEND_URL` দিন (OAuth login শেষে ওখানে ফেরে)।

@@ -1,10 +1,10 @@
 # Dakghor design system
 
-Version 0.1, 10 Dec 2026. This document covers the prototype in `design/prototype/`. "Dakghor" (ডাকঘর, post office) is a working name until the team picks one. Every name, number and phone in the prototype is sample data.
+Version 0.1, 10 Dec 2026. This document was written for the prototype in `frontend/prototype/`. The Next.js app follows it; its tokens live in `frontend/src/app/globals.css`. "Dakghor" (ডাকঘর, post office) is a working name until the team picks one. Every name, number and phone in the prototype is sample data.
 
-- **Prototype:** `design/prototype/index.html`. Run it with `python -m http.server 4173 --directory design/prototype`, or the `prototype` entry in `.claude/launch.json`.
-- **Visual reference:** `design/prototype/system.html`, the same tokens and components laid out on one page.
-- **Source of truth for tokens:** `design/prototype/tokens.css`. This document explains them; when the two disagree, the CSS wins.
+- **Prototype:** `frontend/prototype/index.html`. Run it with `python -m http.server 4173 --directory frontend/prototype`, or the `prototype` entry in `.claude/launch.json`.
+- **Visual reference:** `frontend/prototype/system.html`, the same tokens and components laid out on one page.
+- **Source of truth for tokens:** `frontend/prototype/tokens.css`. This document explains them; when the two disagree, the CSS wins.
 
 ---
 

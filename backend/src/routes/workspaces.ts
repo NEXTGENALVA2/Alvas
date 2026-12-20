@@ -64,7 +64,7 @@ export default async function workspaceRoutes(app: FastifyInstance) {
     });
     await audit(req.ctx.workspaceId, req.ctx.userId, "invite.create", "Invite", invite.id, { email: invite.email, role: invite.role });
     // Send this link by email in production; returned here so the frontend can show "copy invite link".
-    return reply.code(201).send({ id: invite.id, email: invite.email, role: invite.role, link: `${env.PUBLIC_URL.replace(/\/$/, "")}/invite?token=${token}`, token });
+    return reply.code(201).send({ id: invite.id, email: invite.email, role: invite.role, link: `${env.FRONTEND_URL.replace(/\/$/, "")}/invite?token=${token}`, token });
   });
 
   r.post("/invites/accept", { onRequest: [app.authenticate], schema: { tags: ["workspace"], body: z.object({ token: z.string() }) } }, async (req) => {

@@ -3,3 +3,6 @@ dist
 .env
 *.rdb
 .DS_Store
+.next
+.env.local
+*.tsbuildinfo

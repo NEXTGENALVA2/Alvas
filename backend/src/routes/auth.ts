@@ -110,7 +110,7 @@ export default async function authRoutes(app: FastifyInstance) {
     const user = await prisma.user.findUnique({ where: { email: req.body.email.toLowerCase() } });
     if (user) {
       const token = app.jwt.sign({ sub: user.id, name: "reset:" + user.passwordHash.slice(-12) }, { expiresIn: "30m" });
-      req.log.info({ email: user.email }, `Password reset link: ${env.PUBLIC_URL.replace(/\/$/, "")}/reset-password?token=${token}`);
+      req.log.info({ email: user.email }, `Password reset link: ${env.FRONTEND_URL.replace(/\/$/, "")}/reset-password?token=${token}`);
     }
     return { ok: true }; // same answer either way, so emails can't be probed
   });

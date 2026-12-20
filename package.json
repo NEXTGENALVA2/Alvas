@@ -1,0 +1,13 @@
+{
+  "name": "alvas",
+  "private": true,
+  "description": "Dakghor: one place to run an online shop. Run `npm run setup` once, then `npm run dev`.",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "dev": "node scripts/dev.mjs",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build",
+    "check": "npm --prefix backend run typecheck && npm --prefix backend run check:site && npm --prefix frontend run typecheck && npm --prefix frontend run lint",
+    "db:studio": "npm --prefix backend run db:studio"
+  }
+}

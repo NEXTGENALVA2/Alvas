@@ -358,6 +358,14 @@ export async function storefrontRoutes(app: FastifyInstance) {
     if (!site.publishedAt) return html(reply, 404, renderNotFound(site.name, "This shop's website is coming soon."));
     const rest = (req.params["*"] ?? "").replace(/\/+$/, "");
     const path = `/${rest}`;
+    const home = siteUrl(site);
+    if (rest === "robots.txt") return reply.type("text/plain; charset=utf-8").send(`User-agent: *\nAllow: /\nSitemap: ${home}/sitemap.xml\n`);
+    if (rest === "sitemap.xml") {
+      const products = await prisma.product.findMany({ where: { workspaceId: site.workspaceId, active: true }, select: { sku: true }, orderBy: { name: "asc" }, take: 45_000 });
+      const urls = [...site.pages.filter((p) => p.publishedBlocks).map((p) => `${home}${p.path === "/" ? "" : p.path}`), ...products.map((p) => `${home}/p/${encodeURIComponent(p.sku)}`)];
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `<url><loc>${u.replace(/&/g, "&amp;")}</loc></url>`).join("\n")}\n</urlset>\n`;
+      return reply.type("application/xml; charset=utf-8").header("cache-control", "public, max-age=3600").send(xml);
+    }
     const host = String(req.headers.host ?? "").split(":")[0].toLowerCase();
     const ctx: RenderCtx = {
       siteName: site.name,
@@ -378,17 +386,19 @@ export async function storefrontRoutes(app: FastifyInstance) {
     if (rest.startsWith("p/")) {
       const sku = decodeURIComponent(rest.slice(2));
       const product = ctx.products.find((p) => p.sku.toLowerCase() === sku.toLowerCase());
-      const home = site.pages.find((p) => p.path === "/");
+      const front = site.pages.find((p) => p.path === "/");
       if (!product) return html(reply, 404, renderNotFound(site.name, "That product is not available."));
-      return html(reply, 200, renderProductPage(product, ((home?.publishedBlocks ?? []) as unknown as Block[]), ctx));
+      ctx.seo = { url: `${home}/p/${encodeURIComponent(product.sku)}` };
+      return html(reply, 200, renderProductPage(product, ((front?.publishedBlocks ?? []) as unknown as Block[]), ctx));
     }
     const page = site.pages.find((p) => p.path === path && p.publishedBlocks);
     if (!page && path === "/inquiry") {
-      const home = site.pages.find((p) => p.path === "/");
-      return html(reply, 200, renderInquiryPage(((home?.publishedBlocks ?? []) as unknown as Block[]), ctx));
+      const front = site.pages.find((p) => p.path === "/");
+      ctx.seo = { url: `${home}/inquiry`, description: `Bulk orders, corporate gifts and custom work from ${site.name}.` };
+      return html(reply, 200, renderInquiryPage(((front?.publishedBlocks ?? []) as unknown as Block[]), ctx));
     }
     if (!page) return html(reply, 404, renderNotFound(site.name, "Page not found."));
-    ctx.seo = { title: page.seoTitle, description: page.seoDescription, image: page.ogImage, url: `${siteUrl(site)}${path === "/" ? "" : path}` };
+    ctx.seo = { title: page.seoTitle, description: page.seoDescription, image: page.ogImage, url: `${home}${path === "/" ? "" : path}` };
     return html(reply, 200, renderPage({ title: page.title, blocks: page.publishedBlocks as unknown as Block[] }, ctx));
   }
   app.get("/s/:slug", { schema: { hide: true } }, serve);
@@ -475,7 +485,7 @@ export async function storefrontApi(app: FastifyInstance) {
         ad: adProvider ? { provider: adProvider, campaignId: b.utm?.id || null, campaignName: b.utm?.campaign || null } : null,
       });
       if (b.cartToken) await prisma.abandonedCart.updateMany({ where: { workspaceId: ws, token: b.cartToken }, data: { status: "RECOVERED", orderId: order.id, lastActivityAt: new Date() } }).catch(() => {});
-      await prisma.notification.create({ data: { workspaceId: ws, type: "order", title: `New website order #${order.number}`, body: `${b.name}, ${order.totalPaisa / 100}`, link: `#/orders/${order.number}` } }).catch(() => {});
+      await prisma.notification.create({ data: { workspaceId: ws, type: "order", title: `New website order #${order.number}`, body: `${b.name}, ${order.totalPaisa / 100}`, link: `/orders/${order.number}` } }).catch(() => {});
       return reply.code(201).send({ number: order.number, totalPaisa: order.totalPaisa, payUrl: b.payment === "ONLINE" ? payPageUrl(order.id) : null });
     },
   );

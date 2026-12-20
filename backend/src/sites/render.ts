@@ -30,7 +30,7 @@ export interface RenderCtx {
   /** Latest social posts with a picture, for the "Social posts" block. */
   posts?: { mediaUrl: string | null; caption: string | null; url: string | null }[];
   site?: SiteSettings;
-  seo?: { title?: string | null; description?: string | null; image?: string | null; url?: string | null };
+  seo?: { title?: string | null; description?: string | null; image?: string | null; url?: string | null; type?: "website" | "product"; /** Structured data for search engines (schema.org). */ data?: object };
   /** Website chat widget key, when the site shows the live chat bubble. */
   widgetKey?: string | null;
   /** Checkout settings the cart needs: which payments, ask for email, paused. */
@@ -327,17 +327,17 @@ function cartScript(ctx: RenderCtx) {
   const co = ctx.checkout ?? { cod: true, online: true, askEmail: false, paused: false, pausedMessage: "" };
   // Plain browser script: cart in localStorage, checkout posts to the storefront API.
   return `<script>(()=>{const SLUG=${JSON.stringify(ctx.slug)},CUR=${JSON.stringify(ctx.currency)},PREVIEW=${ctx.mode === "preview"},CO=${JSON.stringify(co).replace(/</g, "\\u003c")};
-const KEY="cart:"+SLUG,$=s=>document.querySelector(s),fmt=m=>{try{return new Intl.NumberFormat(CUR==="BDT"?"en-IN":"en-US",{style:"currency",currency:CUR,maximumFractionDigits:2}).format(m/100)}catch(e){return CUR+" "+(m/100)}};
-let cart=[];try{cart=JSON.parse(localStorage.getItem(KEY)||"[]")}catch(e){}
+const LS=PREVIEW?{getItem:()=>null,setItem(){}}:localStorage,KEY="cart:"+SLUG,$=s=>document.querySelector(s),fmt=m=>{try{return new Intl.NumberFormat(CUR==="BDT"?"en-IN":"en-US",{style:"currency",currency:CUR,maximumFractionDigits:2}).format(m/100)}catch(e){return CUR+" "+(m/100)}};
+let cart=[];try{cart=JSON.parse(LS.getItem(KEY)||"[]")}catch(e){}
 const rid=()=>Math.random().toString(36).slice(2)+Date.now().toString(36);
-let TOKEN=localStorage.getItem("ct:"+SLUG);if(!TOKEN){TOKEN=rid();localStorage.setItem("ct:"+SLUG,TOKEN)}
+let TOKEN=LS.getItem("ct:"+SLUG);if(!TOKEN){TOKEN=rid();LS.setItem("ct:"+SLUG,TOKEN)}
 const qs=new URLSearchParams(location.search),UK="utm:"+SLUG;
-if(qs.get("utm_source")||qs.get("fbclid")||qs.get("ttclid")||qs.get("gclid")){localStorage.setItem(UK,JSON.stringify({source:qs.get("utm_source")||(qs.get("fbclid")?"facebook":qs.get("ttclid")?"tiktok":qs.get("gclid")?"google":""),campaign:qs.get("utm_campaign")||"",id:qs.get("utm_id")||qs.get("campaign_id")||"",at:Date.now()}))}
-const utm=()=>{try{const u=JSON.parse(localStorage.getItem(UK)||"null");return u&&Date.now()-u.at<30*864e5?u:null}catch(e){return null}};
+if(qs.get("utm_source")||qs.get("fbclid")||qs.get("ttclid")||qs.get("gclid")){LS.setItem(UK,JSON.stringify({source:qs.get("utm_source")||(qs.get("fbclid")?"facebook":qs.get("ttclid")?"tiktok":qs.get("gclid")?"google":""),campaign:qs.get("utm_campaign")||"",id:qs.get("utm_id")||qs.get("campaign_id")||"",at:Date.now()}))}
+const utm=()=>{try{const u=JSON.parse(LS.getItem(UK)||"null");return u&&Date.now()-u.at<30*864e5?u:null}catch(e){return null}};
 const api=(path,body)=>fetch("/api/v1/storefront/"+SLUG+path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)}).then(async r=>{const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.message||"Something went wrong");return d});
 let snapT;const snap=()=>{if(PREVIEW)return;clearTimeout(snapT);snapT=setTimeout(()=>{const f=document.getElementById("checkout");if(!f||!cart.length)return;const d=new FormData(f),ph=String(d.get("phone")||"").replace(/\\D/g,"");if(ph.length<7)return;
 api("/cart",{token:TOKEN,name:d.get("name")||undefined,phone:d.get("phone"),email:d.get("email")||undefined,address:d.get("address")||undefined,items:cart.map(l=>({productId:l.productId,variantId:l.variantId||undefined,quantity:l.qty}))}).catch(()=>{})},800)};
-const save=()=>{localStorage.setItem(KEY,JSON.stringify(cart));draw()};
+const save=()=>{LS.setItem(KEY,JSON.stringify(cart));draw()};
 const toast=t=>{const d=document.createElement("div");d.className="toast";d.textContent=t;document.body.append(d);setTimeout(()=>d.remove(),2600)};
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 document.body.insertAdjacentHTML("beforeend",'<aside class="drawer" id="drawer" aria-label="Cart"><div class="drawer__head"><strong>Your cart</strong><button class="x" type="button" data-close aria-label="Close">×</button></div><div class="drawer__body" id="cartbody"></div></aside>');
@@ -364,14 +364,14 @@ document.addEventListener("submit",async e=>{if(e.target.id!=="checkout")return;
 if(PREVIEW){toast("Preview: checkout works on the published site");return}
 const f=new FormData(e.target),btn=e.target.querySelector("button[type=submit]");btn.disabled=true;btn.textContent="Placing order...";
 try{const r=await fetch("/api/v1/storefront/"+SLUG+"/checkout",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({items:cart.map(l=>({productId:l.productId,variantId:l.variantId||undefined,quantity:l.qty})),name:f.get("name"),phone:f.get("phone"),address:f.get("address"),email:f.get("email")||undefined,note:f.get("note")||undefined,payment:f.get("payment")||"COD",cartToken:TOKEN,utm:utm()||undefined})});
-const d=await r.json();if(!r.ok)throw new Error(d.message||"Could not place the order");cart=[];save();TOKEN=rid();localStorage.setItem("ct:"+SLUG,TOKEN);
+const d=await r.json();if(!r.ok)throw new Error(d.message||"Could not place the order");cart=[];save();TOKEN=rid();LS.setItem("ct:"+SLUG,TOKEN);
 if(d.payUrl){location.href=d.payUrl;return}
 $("#cartbody").innerHTML='<h3>Thank you!</h3><p>Order <strong>#'+d.number+'</strong> is placed. Total '+fmt(d.totalPaisa)+'. We will call you to confirm.</p>';}
 catch(err){toast(err.message);btn.disabled=false;btn.textContent="Place order"}});
 document.querySelectorAll("[data-slider]").forEach(sl=>{const ss=[...sl.querySelectorAll(".slide")],ds=[...sl.querySelectorAll("[data-dot]")];if(ss.length<2)return;let i=0;
 const go=n=>{ss[i].classList.remove("is-on");ds[i]&&ds[i].classList.remove("is-on");i=(n+ss.length)%ss.length;ss[i].classList.add("is-on");ds[i]&&ds[i].classList.add("is-on")};
 let t=setInterval(()=>go(i+1),(+sl.dataset.slider||5)*1000);ds.forEach(d=>d.addEventListener("click",()=>{clearInterval(t);go(+d.dataset.dot);t=setInterval(()=>go(i+1),(+sl.dataset.slider||5)*1000)}))});
-document.querySelectorAll("[data-countdown]").forEach(c=>{let end=+c.dataset.ends;if(!end){const k="cd:"+SLUG+":"+c.dataset.key;let f=+localStorage.getItem(k);if(!f){f=Date.now();localStorage.setItem(k,f)}end=f+(+c.dataset.hours)*3600000}
+document.querySelectorAll("[data-countdown]").forEach(c=>{let end=+c.dataset.ends;if(!end){const k="cd:"+SLUG+":"+c.dataset.key;let f=+LS.getItem(k);if(!f){f=Date.now();LS.setItem(k,f)}end=f+(+c.dataset.hours)*3600000}
 const b=c.querySelectorAll("b"),pad=n=>String(n).padStart(2,"0");const tick=()=>{let s=Math.max(0,Math.floor((end-Date.now())/1000));
 if(!s&&c.dataset.ended){c.innerHTML="<p>"+esc(c.dataset.ended)+"</p>";clearInterval(iv);return}
 b[0].textContent=pad(Math.floor(s/86400));b[1].textContent=pad(Math.floor(s%86400/3600));b[2].textContent=pad(Math.floor(s%3600/60));b[3].textContent=pad(s%60)};const iv=setInterval(tick,1000);tick()});
@@ -398,10 +398,12 @@ try{if(f.matches("[data-inquiry-form]")){await api("/inquiry",{type:d.get("type"
 try{window.fbq&&fbq("track","Lead")}catch(x){}f.innerHTML='<h2>'+esc(f.dataset.thanks||"Thanks!")+'</h2>'}
 else{const out=await api("/review",{productId:f.dataset.product,name:d.get("name"),phone:d.get("phone")||undefined,rating:+d.get("rating"),text:d.get("text")||undefined});f.innerHTML='<h3>Thank you!</h3><p>'+(out.status==="APPROVED"?"Your review is up.":"Your review will show once the shop checks it.")+'</p>'}}
 catch(err){toast(err.message);btn.disabled=false;btn.textContent=label}});
-const rc=qs.get("cart");if(rc&&!PREVIEW){fetch("/api/v1/storefront/"+SLUG+"/cart/"+encodeURIComponent(rc)).then(r=>r.ok?r.json():null).then(d=>{if(!d||!d.items||!d.items.length)return;cart=d.items.map(l=>({key:l.productId+(l.variantId?":"+l.variantId:""),productId:l.productId,variantId:l.variantId,name:l.name,price:l.unitPricePaisa,qty:l.quantity}));TOKEN=rc;localStorage.setItem("ct:"+SLUG,TOKEN);save();
+const rc=qs.get("cart");if(rc&&!PREVIEW){fetch("/api/v1/storefront/"+SLUG+"/cart/"+encodeURIComponent(rc)).then(r=>r.ok?r.json():null).then(d=>{if(!d||!d.items||!d.items.length)return;cart=d.items.map(l=>({key:l.productId+(l.variantId?":"+l.variantId:""),productId:l.productId,variantId:l.variantId,name:l.name,price:l.unitPricePaisa,qty:l.quantity}));TOKEN=rc;LS.setItem("ct:"+SLUG,TOKEN);save();
 $("#drawer").setAttribute("data-open","");const f=document.getElementById("checkout");if(f){d.name&&(f.name.value=d.name);d.phone&&(f.phone.value=d.phone);d.address&&(f.address.value=d.address)}}).catch(()=>{})}
 draw();
-if(PREVIEW){document.addEventListener("click",e=>{const a=e.target.closest("a");if(a)e.preventDefault();const s=e.target.closest("[data-block-id]");if(s)parent.postMessage({type:"dk-select-block",id:s.dataset.blockId},"*")},true)}
+if(PREVIEW){document.addEventListener("click",e=>{const a=e.target.closest("a");if(a)e.preventDefault();const s=e.target.closest("[data-block-id]");if(s)parent.postMessage({type:"dk-select-block",id:s.dataset.blockId},"*")},true);
+// The editor redraws this page on every change: tell it where we are, and go back there when it asks.
+addEventListener("scroll",()=>parent.postMessage({type:"dk-scroll",y:scrollY},"*"),{passive:true});addEventListener("message",e=>{if(e.source!==parent||!e.data||e.data.type!=="dk-scroll")return;scrollTo(0,+e.data.y||0);const b=[...document.querySelectorAll("[data-block-id]")].find(x=>x.dataset.blockId===e.data.block);if(b){const r=b.getBoundingClientRect();(r.bottom<40||r.top>innerHeight-40)&&b.scrollIntoView({block:"center"})}})}
 })();</script>`;
 }
 
@@ -421,10 +423,12 @@ function shell(title: string, body: string, ctx: RenderCtx) {
   const fab = st.chatButton && (wa || ms) ? `<div class="fab">${wa ? `<a class="wa" href="https://wa.me/${wa}" target="_blank" rel="noopener" aria-label="WhatsApp">WA</a>` : ""}${ms ? `<a class="ms" href="https://m.me/${esc(ms)}" target="_blank" rel="noopener" aria-label="Messenger">MSG</a>` : ""}</div>` : "";
   const head = [
     desc ? `<meta name="description" content="${desc}">` : "",
-    `<meta property="og:title" content="${esc(seo.title || title)}">`,
+    `<meta property="og:title" content="${esc(seo.title || title)}"><meta property="og:site_name" content="${esc(ctx.siteName)}"><meta property="og:type" content="${seo.type ?? "website"}">`,
     desc ? `<meta property="og:description" content="${desc}">` : "",
     og ? `<meta property="og:image" content="${esc(og)}">` : "",
-    seo.url ? `<link rel="canonical" href="${esc(seo.url)}">` : "",
+    `<meta name="twitter:card" content="${og ? "summary_large_image" : "summary"}">`,
+    seo.url ? `<link rel="canonical" href="${esc(seo.url)}"><meta property="og:url" content="${esc(seo.url)}">` : "",
+    live && seo.data ? `<script type="application/ld+json">${JSON.stringify(seo.data).replace(/</g, "\\u003c")}</script>` : "",
     fav ? `<link rel="icon" href="${esc(fav)}">` : "",
     pixel ? `<script>!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init','${pixel}');fbq('track','PageView');</script>` : "",
     ga ? `<script async src="https://www.googletagmanager.com/gtag/js?id=${ga}"></script><script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());gtag('config','${ga}');</script>` : "",
@@ -449,7 +453,51 @@ function wrapBlock(b: Block, ctx: RenderCtx) {
   return `<div${ctx.mode === "preview" ? ` data-block-id="${esc(b.id)}"` : ""}${cls.length ? ` class="${cls.join(" ")}"` : ""}${anchor ? ` id="${anchor}"` : ""}>${html}</div>`;
 }
 
+const oneLine = (s: string, max = 160) => {
+  const t = s.replace(/\s+/g, " ").trim();
+  return t.length <= max ? t : `${t.slice(0, max - 1).replace(/\s+\S*$/, "")}…`;
+};
+
+/** What search engines and link previews show for a page that has no search text of its own. */
+function pageSeo(blocks: Block[], ctx: RenderCtx): RenderCtx["seo"] {
+  const seo = ctx.seo ?? {};
+  const first = (...keys: string[]) => blocks.flatMap((b) => keys.map((k) => str(b.props?.[k]).trim())).find(Boolean) ?? "";
+  return {
+    ...seo,
+    description: seo.description || oneLine(first("subheading", "body", "text")) || null,
+    image: seo.image || blocks.map((b) => safeImage(b.props?.image)).find(Boolean) || ctx.products.flatMap((p) => p.images).map(safeImage).find(Boolean) || null,
+    data: seo.url && ctx.currentPath === "/" ? { "@context": "https://schema.org", "@type": "OnlineStore", name: ctx.siteName, url: seo.url } : undefined,
+  };
+}
+
+/** A product as search engines read it: price, stock and stars can show under the link. */
+function productSeo(p: ProductLite, ctx: RenderCtx): RenderCtx["seo"] {
+  const images = p.images.map(safeImage).filter(Boolean);
+  const prices = p.variants.length ? p.variants.map((v) => v.pricePaisa ?? p.pricePaisa) : [p.pricePaisa];
+  const [low, high] = [Math.min(...prices) / 100, Math.max(...prices) / 100];
+  const stock = p.variants.length ? p.variants.some((v) => v.stock > 0) : p.stock > 0;
+  const offer = { priceCurrency: ctx.currency, availability: `https://schema.org/${stock ? "InStock" : "OutOfStock"}`, url: ctx.seo?.url ?? undefined };
+  return {
+    ...ctx.seo,
+    type: "product",
+    description: oneLine(p.description ?? "") || `${p.name}, ${money(p.pricePaisa, ctx)} at ${ctx.siteName}.`,
+    image: images[0] ?? null,
+    data: {
+      "@context": "https://schema.org",
+      "@type": "Product",
+      name: p.name,
+      sku: p.sku,
+      description: p.description ?? undefined,
+      image: images.length ? images : undefined,
+      offers: low === high ? { "@type": "Offer", price: low, ...offer } : { "@type": "AggregateOffer", lowPrice: low, highPrice: high, offerCount: prices.length, ...offer },
+      aggregateRating: p.rating ? { "@type": "AggregateRating", ratingValue: p.rating.average, reviewCount: p.rating.count } : undefined,
+      review: p.reviews?.slice(0, 5).map((r) => ({ "@type": "Review", author: { "@type": "Person", name: r.name }, reviewRating: { "@type": "Rating", ratingValue: r.rating }, datePublished: r.createdAt, reviewBody: r.text ?? undefined })),
+    },
+  };
+}
+
 export function renderPage(page: { title: string; blocks: Block[] }, ctx: RenderCtx) {
+  ctx = { ...ctx, seo: pageSeo(page.blocks, ctx) };
   const body = page.blocks.length ? page.blocks.map((b) => wrapBlock(b, ctx)).join("") : `<div class="wrap sec"><p class="muted">This page is empty. Drag blocks in from the left.</p></div>`;
   return shell(page.title === "Home" ? ctx.siteName : `${page.title}, ${ctx.siteName}`, body, ctx);
 }
@@ -474,7 +522,7 @@ export function renderProductPage(p: ProductLite, home: Block[], ctx: RenderCtx)
         <div class="two"><div class="field"><label>Your name</label><input name="name" required maxlength="80"></div><div class="field"><label>Phone (to show you bought it)</label><input name="phone" inputmode="tel" maxlength="20"></div></div>
         <div class="field"><label>Your review</label><textarea name="text" rows="3" maxlength="1000"></textarea></div>
         <button class="btn" type="submit">Send review</button></form></section>`}${foot}`;
-  return shell(`${p.name}, ${ctx.siteName}`, body, ctx);
+  return shell(`${p.name}, ${ctx.siteName}`, body, { ...ctx, seo: productSeo(p, ctx) });
 }
 
 /** Built-in inquiry page at /inquiry, for shops that did not make their own. */
