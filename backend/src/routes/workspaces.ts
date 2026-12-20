@@ -6,7 +6,7 @@ import { randomToken, sha256 } from "../lib/crypto.ts";
 import { badRequest, forbidden, notFound } from "../lib/errors.ts";
 import { creditsLeft } from "../lib/usage.ts";
 import { audit } from "../lib/audit.ts";
-import { env } from "../config/env.ts";
+import { emailEnabled, inviteMail, inviteUrl, sendMail } from "../lib/email.ts";
 import { createWorkspaceFor } from "../services/workspace.ts";
 import { isTimeZone } from "../lib/locale.ts";
 
@@ -63,8 +63,16 @@ export default async function workspaceRoutes(app: FastifyInstance) {
       data: { workspaceId: req.ctx.workspaceId, email: req.body.email.toLowerCase(), role: req.body.role, tokenHash: sha256(token), expiresAt: new Date(Date.now() + 7 * 86400_000) },
     });
     await audit(req.ctx.workspaceId, req.ctx.userId, "invite.create", "Invite", invite.id, { email: invite.email, role: invite.role });
-    // Send this link by email in production; returned here so the frontend can show "copy invite link".
-    return reply.code(201).send({ id: invite.id, email: invite.email, role: invite.role, link: `${env.FRONTEND_URL.replace(/\/$/, "")}/invite?token=${token}`, token });
+    // The link is returned too, so it can be copied when email is off or doesn't arrive.
+    let emailed = false;
+    if (emailEnabled()) {
+      const [ws, from] = await Promise.all([prisma.workspace.findUniqueOrThrow({ where: { id: req.ctx.workspaceId } }), prisma.user.findUniqueOrThrow({ where: { id: req.ctx.userId } })]);
+      emailed = await sendMail(inviteMail(invite.email, ws.name, from.name, token)).then(
+        () => true,
+        (err) => (req.log.error({ err }, "Invite email failed"), false),
+      );
+    }
+    return reply.code(201).send({ id: invite.id, email: invite.email, role: invite.role, link: inviteUrl(token), token, emailed });
   });
 
   r.post("/invites/accept", { onRequest: [app.authenticate], schema: { tags: ["workspace"], body: z.object({ token: z.string() }) } }, async (req) => {

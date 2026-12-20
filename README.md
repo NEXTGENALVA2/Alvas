@@ -254,6 +254,8 @@ VS Code-এ ধাপে ধাপে, `.env`-এর প্রতিটা ম�
 
 ওয়েবসাইটের কার্ট, চেকআউট, inquiry আর রিভিউ ফর্মের JavaScript পাতার ভেতরে লেখা থাকে, তাই TypeScript সেগুলো পরীক্ষা করতে পারে না। ওগুলো বদলালে `npm run check:site` চালান।
 
+`npm test` ব্যাকএন্ডের test চালায় (login, অনুমতি, স্টক, POS, checkout, email, webhook), আলাদা database-এ। GitHub-এ push করলে এগুলো আর নতুন clone-এর setup Linux, Mac ও Windows-এ নিজে থেকে পরীক্ষা হয়।
+
 ## Test mode আর live mode
 
 - `CHANNELS_LIVE=false` (ডিফল্ট): কোনো মেসেজ বা পোস্ট আসল প্ল্যাটফর্মে যায় না, শুধু log হয়। ডেমো চ্যানেল যোগ করে নিরাপদে সব চেষ্টা করা যায়।

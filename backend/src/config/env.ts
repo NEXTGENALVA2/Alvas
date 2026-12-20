@@ -34,6 +34,14 @@ const schema = z.object({
   TRANSCRIBE_MODEL: z.string().default("gpt-4o-transcribe"),
   DEEPGRAM_API_KEY: z.string().optional(),
 
+  // Email for password resets and invites. Any SMTP account works; without SMTP_HOST nothing is sent.
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().default(587),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  /** The sender, such as "Dakghor <hello@your-shop.com>". Empty = SMTP_USER. */
+  MAIL_FROM: z.string().optional(),
+
   // Channels
   META_APP_SECRET: z.string().optional(),
   META_VERIFY_TOKEN: z.string().default("dakghor-verify"),
@@ -88,7 +96,15 @@ const schema = z.object({
     .transform((v) => v === "true"),
 });
 
-const parsed = schema.safeParse(process.env);
+const parsed = schema
+  .superRefine((e, ctx) => {
+    // The example keys are public on GitHub, so anyone could sign in with them.
+    if (e.NODE_ENV !== "production") return;
+    if (e.JWT_SECRET.startsWith("change-me")) ctx.addIssue({ code: "custom", path: ["JWT_SECRET"], message: "still the example value, make your own" });
+    if (/^0+$/.test(e.ENCRYPTION_KEY)) ctx.addIssue({ code: "custom", path: ["ENCRYPTION_KEY"], message: "still the example value, make your own" });
+    if (e.SMTP_HOST && !e.MAIL_FROM && !e.SMTP_USER) ctx.addIssue({ code: "custom", path: ["MAIL_FROM"], message: "needed to send email" });
+  })
+  .safeParse(process.env);
 if (!parsed.success) {
   console.error("Invalid environment:\n" + parsed.error.issues.map((i) => ` - ${i.path.join(".")}: ${i.message}`).join("\n"));
   process.exit(1);

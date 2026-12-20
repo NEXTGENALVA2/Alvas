@@ -175,3 +175,11 @@ export function check(perms: Permissions, method: string, path: string): AccessC
 export function meta() {
   return { modules: MODULES.map(({ key, label, group, help, screens }) => ({ key, label, group, help, screens })), flags: FLAGS, presets: PRESETS };
 }
+
+const COST_KEYS = new Set(["costPaisa", "costBreakdown", "unitCostPaisa", "cogsPaisa", "profitPaisa", "marginPct", "worthPaisa"]);
+/** A copy of an answer without cost prices and profit, for people who may not see them. */
+export function withoutCosts(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutCosts);
+  if (value === null || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) return value;
+  return Object.fromEntries(Object.entries(value).filter(([k]) => !COST_KEYS.has(k)).map(([k, v]) => [k, withoutCosts(v)]));
+}

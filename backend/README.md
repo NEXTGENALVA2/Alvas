@@ -84,7 +84,7 @@ public/widget.js         website chat widget
 
 ## যা এখনো বাকি
 
-Email পাঠানো (password reset link এখন log এ আসে), PDF knowledge file পড়া, vector search (এখন Postgres full-text search), আর automated test।
+PDF knowledge file পড়া আর vector search (এখন Postgres full-text search)।
 
 ## আন্তর্জাতিক courier gateway
 

@@ -102,9 +102,26 @@ npm run dev
 |---|---|
 | `ANTHROPIC_API_KEY` | Claude আসল উত্তর দেয়; না দিলে নিয়মভিত্তিক demo উত্তর |
 | `OPENAI_API_KEY` বা `DEEPGRAM_API_KEY` | ভয়েস মেসেজ লেখায় রূপান্তর |
+| `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` | password reset আর invite-এর email যায় (নিচে দেখুন) |
 | `CHANNELS_LIVE=true` | আসল customer-এর কাছে message আর post যায়। **local-এ `false` রাখুন** |
 | `COURIER_MODE`, `PAYMENT_MODE`, `ADS_MODE` = `live` | আসল courier, payment আর বিজ্ঞাপনের account |
 | `META_APP_ID`, `X_CLIENT_ID` ইত্যাদি | এক click-এ platform জোড়ার Connect বাটন |
+
+**Email চালু করা (Gmail দিয়ে)**
+
+1. Google account-এ 2-Step Verification চালু করুন।
+2. https://myaccount.google.com/apppasswords থেকে একটা App password নিন (১৬ অক্ষর)। সাধারণ Gmail password কাজ করবে না।
+3. `backend/.env`-এ বসান:
+   ```
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=587
+   SMTP_USER=your-address@gmail.com
+   SMTP_PASS=your-app-password
+   MAIL_FROM="Dakghor <your-address@gmail.com>"
+   ```
+4. `backend` folder-এ `npm run email:test -- your-address@gmail.com` চালিয়ে দেখুন email আসে কিনা।
+
+Brevo, Amazon SES বা নিজের domain-এর SMTP-ও একইভাবে বসে। আসল দোকানের জন্য নিজের domain ভালো, কারণ Gmail-এ দিনে পাঠানোর সীমা আছে।
 
 **`frontend/.env.local`**
 
@@ -152,6 +169,7 @@ npm run setup -- --database="postgresql://user:password@host:5432/dbname"
 | `npm run setup -- --no-seed` | demo data ছাড়া |
 | `npm run setup -- --api-port=4100 --web-port=3100 --db-name=alvas2` | অন্য port-এ, যেমন একই computer-এ দ্বিতীয় copy |
 | `npm run check` | type আর lint পরীক্ষা |
+| `npm test` | backend-এর automated test। আলাদা `alvas-test` database-এ চলে, আপনার data বদলায় না |
 | `npm run build` | production build |
 | `npm run db:studio` | browser-এ database দেখা (আগে `npm run dev` বন্ধ করুন, তবে database চালু থাকতে হবে) |
 
@@ -167,12 +185,13 @@ npm run setup -- --database="postgresql://user:password@host:5432/dbname"
 | Login পাতা server পায় না | `http://localhost:4000/health` খুলে দেখুন `"ok":true` আসে কিনা। না এলে terminal-এর লাল লেখাটা পড়ুন |
 | Windows-এ `EPERM: operation not permitted, rename ... .next` | পাতা reload করুন। বারবার হলে `npm run dev` বন্ধ করে `frontend/.next` folder মুছে আবার চালান |
 | Install মাঝপথে থেমে গেছে | internet দেখে আবার `npm run setup` |
-| Password reset বা invite-এর email আসে না | email পাঠানো এখনো যোগ হয়নি। Reset link backend-এর log-এ আসে, invite link পাতাতেই দেখায় |
+| Password reset বা invite-এর email আসে না | `.env`-এ SMTP বসানো নেই হলে reset link terminal-এ আসে, invite link পাতাতেই দেখায়। বসানো থাকলে `backend`-এ `npm run email:test -- আপনার@ঠিকানা` চালান, কারণটা লিখে দেবে |
 
 ## ১০. আসল server-এ দেওয়ার আগে
 
 1. **Backend:** `backend` folder-এ `docker compose up -d --build` (API, worker, PostgreSQL, Redis)। অথবা যেকোনো Node host-এ `npm ci`, `npm run build`, `npx prisma migrate deploy`, `npm start`।
 2. **Frontend:** Vercel-এ repo দিয়ে **Root Directory** হিসেবে `frontend` বেছে নিন। অথবা `frontend` folder-এ `npm ci`, `npm run build`, `npm start`।
 3. নতুন `JWT_SECRET` আর `ENCRYPTION_KEY` দিন, `NODE_ENV=production` দিন। `PUBLIC_URL`, `FRONTEND_URL`, `CORS_ORIGINS`, `NEXT_PUBLIC_API_URL` আর `NEXT_PUBLIC_SITE_URL`-এ আসল `https://` ঠিকানা দিন। `NEXT_PUBLIC_` মানগুলো build-এর **আগে** দিতে হয়।
-4. `NEXT_PUBLIC_SHOW_DEMO_LOGIN` মুছে দিন আর demo data (seed) চালাবেন না।
-5. সব যাচাই হলে তবেই `CHANNELS_LIVE=true` আর বাকি `live` mode।
+4. SMTP বসান, না হলে কেউ password ভুললে নিজে ঠিক করতে পারবে না (production-এ link log-এ লেখা হয় না)।
+5. `NEXT_PUBLIC_SHOW_DEMO_LOGIN` মুছে দিন আর demo data (seed) চালাবেন না।
+6. সব যাচাই হলে তবেই `CHANNELS_LIVE=true` আর বাকি `live` mode।

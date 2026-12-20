@@ -5,7 +5,7 @@ import { env } from "../config/env.ts";
 import { prisma } from "../lib/prisma.ts";
 import { forbidden, unauthorized, badRequest } from "../lib/errors.ts";
 import type { Role } from "../generated/prisma/enums.ts";
-import { check, effective, moduleForPath, type Permissions } from "../services/permissions.ts";
+import { check, effective, moduleForPath, withoutCosts, type Permissions } from "../services/permissions.ts";
 
 declare module "@fastify/jwt" {
   interface FastifyJWT {
@@ -39,6 +39,9 @@ const RANK: Record<Role, number> = { VIEWER: 0, AGENT: 1, ADMIN: 2, OWNER: 3 };
 
 export default fp(async (app) => {
   await app.register(jwt, { secret: env.JWT_SECRET, sign: { expiresIn: env.ACCESS_TOKEN_TTL } });
+
+  // Cost and profit are taken out here, for every route, so a new one can't forget to.
+  app.addHook("preSerialization", async (req, _reply, payload) => (req.ctx && !req.ctx.perms.flags.seeProfit ? withoutCosts(payload) : payload));
 
   app.decorate("authenticate", async (req: FastifyRequest) => {
     try {

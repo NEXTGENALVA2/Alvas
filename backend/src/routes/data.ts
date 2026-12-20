@@ -3,12 +3,14 @@ import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { audit } from "../lib/audit.ts";
+import { forbidden } from "../lib/errors.ts";
 import { EXPORTS, backup, exportCsv, importOrders } from "../services/dataio.ts";
 
 export default async function dataRoutes(app: FastifyInstance) {
   const r = app.withTypeProvider<ZodTypeProvider>();
 
   r.get("/export/backup", { onRequest: [app.member("ADMIN")], schema: { tags: ["data"] } }, async (req, reply) => {
+    if (!req.ctx.perms.flags.seeProfit) throw forbidden("A full backup includes cost prices, which your login may not see");
     const data = await backup(req.ctx.workspaceId);
     await audit(req.ctx.workspaceId, req.ctx.userId, "data.backup", "Workspace", req.ctx.workspaceId);
     return reply.header("content-disposition", `attachment; filename="backup-${new Date().toISOString().slice(0, 10)}.json"`).type("application/json").send(JSON.stringify(data, null, 1));
@@ -18,7 +20,7 @@ export default async function dataRoutes(app: FastifyInstance) {
     "/export/:kind",
     { onRequest: [app.member()], schema: { tags: ["data"], params: z.object({ kind: z.string().transform((s) => s.replace(/\.csv$/, "")).pipe(z.enum(EXPORTS)) }), querystring: z.object({ from: z.coerce.date().optional(), to: z.coerce.date().optional() }) } },
     async (req, reply) => {
-      const csv = await exportCsv(req.ctx.workspaceId, req.params.kind, { from: req.query.from, to: req.query.to });
+      const csv = await exportCsv(req.ctx.workspaceId, req.params.kind, { from: req.query.from, to: req.query.to, costs: req.ctx.perms.flags.seeProfit });
       await audit(req.ctx.workspaceId, req.ctx.userId, "data.export", req.params.kind, undefined, req.query);
       return reply.header("content-disposition", `attachment; filename="${req.params.kind}-${new Date().toISOString().slice(0, 10)}.csv"`).type("text/csv; charset=utf-8").send(csv);
     },

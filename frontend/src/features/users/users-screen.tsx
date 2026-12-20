@@ -159,13 +159,13 @@ function PendingInvites() {
 
 /** For people who should choose their own password: they sign up with this link. */
 function InviteDialog({ owner, onClose }: { owner: boolean; onClose: () => void }) {
-  const [link, setLink] = useState<{ email: string; link: string } | null>(null);
-  const invite = useAction((v: Record<string, string>) => api.post<{ email: string; link: string }>("/workspace/invites", { email: v.email, role: v.role }), { refresh: ["workspace"] });
+  const [link, setLink] = useState<{ email: string; link: string; emailed: boolean } | null>(null);
+  const invite = useAction((v: Record<string, string>) => api.post<{ email: string; link: string; emailed: boolean }>("/workspace/invites", { email: v.email, role: v.role }), { refresh: ["workspace"] });
   return (
     <Modal title="Invite by link" size="sm" onClose={onClose}>
       {link ? (
         <>
-          <p className="text-sm">Send this link to {link.email}. They choose their own password. It works for 7 days.</p>
+          <p className="text-sm">{link.emailed ? `We emailed this link to ${link.email}. You can also send it yourself.` : `Send this link to ${link.email}.`} They choose their own password. It works for 7 days.</p>
           <Input readOnly aria-label="Invite link" value={link.link} onFocus={(e) => e.target.select()} className="fig text-xs" />
           <Actions>
             <Button icon="i-copy" onClick={() => void navigator.clipboard.writeText(link.link).then(() => toast("Copied."))}>

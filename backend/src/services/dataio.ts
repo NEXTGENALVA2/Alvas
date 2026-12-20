@@ -258,15 +258,17 @@ export type ExportKind = (typeof EXPORTS)[number];
 
 const money2 = (p: number) => (p / 100).toFixed(2);
 
-export async function exportCsv(workspaceId: string, kind: ExportKind, range: { from?: Date; to?: Date }): Promise<string> {
+export async function exportCsv(workspaceId: string, kind: ExportKind, range: { from?: Date; to?: Date; costs?: boolean }): Promise<string> {
+  /** Cost columns, only for people who may see cost and profit. */
+  const cost = <T,>(v: T): T[] => (range.costs ? [v] : []);
   const createdAt = range.from || range.to ? { ...(range.from ? { gte: range.from } : {}), ...(range.to ? { lte: range.to } : {}) } : undefined;
   if (kind === "orders" || kind === "order-items") {
     const orders = await prisma.order.findMany({ where: { workspaceId, deletedAt: null, ...(createdAt ? { createdAt } : {}) }, include: { items: true }, orderBy: { number: "asc" } });
     const locs = await prisma.location.findMany({ where: { workspaceId }, select: { id: true, name: true } });
     if (kind === "order-items") {
       return toCsv(
-        ["order_number", "date", "status", "customer", "phone", "sku_product_id", "item", "quantity", "unit_price", "unit_cost", "line_total"],
-        orders.flatMap((o) => o.items.map((i) => [o.number, o.createdAt, o.status, o.customerName, o.phone, i.productId ?? "", i.name, i.quantity, money2(i.unitPricePaisa), money2(i.unitCostPaisa), money2(i.unitPricePaisa * i.quantity)])),
+        ["order_number", "date", "status", "customer", "phone", "sku_product_id", "item", "quantity", "unit_price", ...cost("unit_cost"), "line_total"],
+        orders.flatMap((o) => o.items.map((i) => [o.number, o.createdAt, o.status, o.customerName, o.phone, i.productId ?? "", i.name, i.quantity, money2(i.unitPricePaisa), ...cost(money2(i.unitCostPaisa)), money2(i.unitPricePaisa * i.quantity)])),
       );
     }
     return toCsv(
@@ -299,10 +301,10 @@ export async function exportCsv(workspaceId: string, kind: ExportKind, range: { 
     ]);
     // Same columns the product import reads, so the file can be edited and imported back.
     return toCsv(
-      ["sku", "name", "price", "cost", "barcode", "stock", ...locs.map((l) => `stock: ${l.name}`), "active", "description", "cost_breakdown"],
+      ["sku", "name", "price", ...cost("cost"), "barcode", "stock", ...locs.map((l) => `stock: ${l.name}`), "active", "description", ...cost("cost_breakdown")],
       rows.flatMap((p) => [
-        [p.sku, p.name, money2(p.pricePaisa), money2(p.costPaisa), p.barcode ?? "", p.stock, ...locs.map((l) => p.stockLevels.find((s) => s.locationId === l.id && s.variantKey === "")?.quantity ?? ""), p.active ? "yes" : "no", p.description ?? "", Array.isArray(p.costBreakdown) ? (p.costBreakdown as any[]).map((x) => `${x.label}: ${money2(x.amountPaisa)}`).join("; ") : ""],
-        ...p.variants.map((v) => [v.sku ?? `${p.sku}-${v.name}`, `${p.name} (${v.name})`, money2(v.pricePaisa ?? p.pricePaisa), money2(v.costPaisa ?? p.costPaisa), v.barcode ?? "", v.stock, ...locs.map((l) => p.stockLevels.find((s) => s.locationId === l.id && s.variantKey === v.id)?.quantity ?? ""), p.active ? "yes" : "no", "option", ""]),
+        [p.sku, p.name, money2(p.pricePaisa), ...cost(money2(p.costPaisa)), p.barcode ?? "", p.stock, ...locs.map((l) => p.stockLevels.find((s) => s.locationId === l.id && s.variantKey === "")?.quantity ?? ""), p.active ? "yes" : "no", p.description ?? "", ...cost(Array.isArray(p.costBreakdown) ? (p.costBreakdown as any[]).map((x) => `${x.label}: ${money2(x.amountPaisa)}`).join("; ") : "")],
+        ...p.variants.map((v) => [v.sku ?? `${p.sku}-${v.name}`, `${p.name} (${v.name})`, money2(v.pricePaisa ?? p.pricePaisa), ...cost(money2(v.costPaisa ?? p.costPaisa)), v.barcode ?? "", v.stock, ...locs.map((l) => p.stockLevels.find((s) => s.locationId === l.id && s.variantKey === v.id)?.quantity ?? ""), p.active ? "yes" : "no", "option", ...cost("")]),
       ]),
     );
   }

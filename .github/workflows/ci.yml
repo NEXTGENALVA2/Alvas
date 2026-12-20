@@ -1,0 +1,89 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Types, lint, tests and builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: "*/package-lock.json"
+      - run: npm ci --prefix backend
+      - run: npm ci --prefix frontend
+      - run: npx prisma generate
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      - run: npm run check
+      - run: npm test
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      - run: npm run build --prefix frontend
+
+  setup:
+    name: Fresh clone on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run setup
+      - name: npm run dev answers
+        run: |
+          npm run dev > dev.log 2>&1 &
+          for i in $(seq 60); do
+            if curl -sf localhost:4000/health && curl -sf -o /dev/null localhost:3000/login; then echo " both apps answer"; exit 0; fi
+            sleep 2
+          done
+          cat dev.log
+          exit 1
+
+  docker:
+    name: Docker server
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: API, worker, Postgres and Redis answer
+        working-directory: backend
+        run: |
+          sed -e "s/^JWT_SECRET=.*/JWT_SECRET=$(openssl rand -hex 32)/" -e "s/^ENCRYPTION_KEY=.*/ENCRYPTION_KEY=$(openssl rand -hex 32)/" .env.example > .env
+          docker compose up -d --build
+          for i in $(seq 45); do
+            if curl -sf localhost:4000/health; then docker compose ps; test -n "$(docker compose ps -q --status running worker)"; exit; fi
+            sleep 2
+          done
+          docker compose logs
+          exit 1

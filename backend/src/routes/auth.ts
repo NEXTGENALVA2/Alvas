@@ -6,6 +6,7 @@ import { prisma } from "../lib/prisma.ts";
 import { env } from "../config/env.ts";
 import { randomToken, sha256 } from "../lib/crypto.ts";
 import { badRequest, conflict, unauthorized } from "../lib/errors.ts";
+import { emailEnabled, resetMail, resetUrl, sendMail } from "../lib/email.ts";
 import { createWorkspaceFor } from "../services/workspace.ts";
 
 const REFRESH_COOKIE = "dk_refresh";
@@ -104,13 +105,16 @@ export default async function authRoutes(app: FastifyInstance) {
 
   /**
    * Password reset with a short-lived signed token. The token embeds part of the current password hash,
-   * so it stops working once the password changes. Wire sendEmail to your email provider.
+   * so it stops working once the password changes.
    */
   r.post("/auth/forgot", { ...limited, schema: { tags: ["auth"], body: z.object({ email: z.string().email() }) } }, async (req) => {
     const user = await prisma.user.findUnique({ where: { email: req.body.email.toLowerCase() } });
     if (user) {
       const token = app.jwt.sign({ sub: user.id, name: "reset:" + user.passwordHash.slice(-12) }, { expiresIn: "30m" });
-      req.log.info({ email: user.email }, `Password reset link: ${env.FRONTEND_URL.replace(/\/$/, "")}/reset-password?token=${token}`);
+      // Not awaited: a slower answer would show that the account exists.
+      if (emailEnabled()) sendMail(resetMail(user.email, user.name, token)).catch((err) => req.log.error({ err }, "Password reset email failed"));
+      else if (env.NODE_ENV === "production") req.log.warn("Password reset asked for, but email is off. Set SMTP_HOST.");
+      else req.log.info({ email: user.email }, `Password reset link: ${resetUrl(token)}`);
     }
     return { ok: true }; // same answer either way, so emails can't be probed
   });
