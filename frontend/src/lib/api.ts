@@ -1,4 +1,4 @@
-import { API_URL } from "./config";
+import { API_URL, UPLOAD_URL } from "./config";
 import { auth } from "./auth-store";
 
 export class ApiError extends Error {
@@ -12,7 +12,7 @@ type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 
 async function fetchApi(path: string, init: RequestInit): Promise<Response> {
   try {
-    return await fetch(API_URL + path, { credentials: "include", ...init });
+    return await fetch((init.body instanceof FormData ? UPLOAD_URL : API_URL) + path, { credentials: "include", ...init });
   } catch {
     throw new ApiError("Can't reach the server. Check your connection, and that the backend is running.", 0);
   }

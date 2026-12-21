@@ -87,3 +87,25 @@ jobs:
           done
           docker compose logs
           exit 1
+
+  deploy:
+    name: Server stack (deploy/)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Panel, API, database and https answer through Caddy
+        working-directory: deploy
+        run: |
+          printf 'DOMAIN=localhost\nPOSTGRES_PASSWORD=%s\nJWT_SECRET=%s\nENCRYPTION_KEY=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .env
+          docker compose up -d --build
+          for i in $(seq 90); do
+            if curl -skf https://localhost/health && curl -skf -o /dev/null https://localhost/login; then
+              curl -sk -o /dev/null -w "signup page %{http_code}\n" https://localhost/start
+              bash backup.sh && ls -la ../backups
+              exit 0
+            fi
+            sleep 3
+          done
+          docker compose ps; docker compose logs --tail 80
+          exit 1

@@ -1,0 +1,16 @@
+# One address for everything. Caddy gets and renews the https certificate by itself.
+{$DOMAIN} {
+	encode zstd gzip
+	# The API, uploaded files, the chat widget and the API docs.
+	@api path /api/* /files/* /widget.js /health /docs /docs/*
+	handle @api {
+		reverse_proxy api:4000
+	}
+	# Everything else is the panel and the public site.
+	handle {
+		reverse_proxy web:3000
+	}
+	request_body {
+		max_size 320MB
+	}
+}

@@ -6,3 +6,6 @@ dist
 .next
 .env.local
 *.tsbuildinfo
+
+# Uploaded pictures and videos (STORAGE_DRIVER=local)
+uploads/

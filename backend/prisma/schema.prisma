@@ -298,6 +298,7 @@ model Workspace {
   stockMoves     StockMove[]
   exchanges      Exchange[]
   refunds        Refund[]
+  mediaFiles     MediaFile[]
   inquiries      Inquiry[]
   carts          AbandonedCart[]
   reviews        Review[]
@@ -973,6 +974,34 @@ model ScheduledPost {
 
   @@index([workspaceId, scheduledAt])
   @@index([status, scheduledAt])
+}
+
+/// A picture, video or sound the shop uploaded or Dakghor made. Served from a public link so platforms can fetch it.
+model MediaFile {
+  id          String   @id @default(uuid())
+  workspaceId String
+  /// image | video | audio
+  kind        String
+  mime        String
+  /// Where it sits in storage: <workspaceId>/<id>.<ext>
+  key         String   @unique
+  url         String   @unique
+  bytes       Int
+  width       Int?
+  height      Int?
+  durationMs  Int?
+  /// The file name on the person's computer.
+  name        String?
+  /// upload | resized | made
+  source      String   @default("upload")
+  /// Copies made for other shapes: { "4:5": "https://..." }
+  variants    Json     @default("{}")
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
 }
 
 // ---------- system ----------

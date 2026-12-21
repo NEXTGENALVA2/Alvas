@@ -3,6 +3,11 @@ const clean = (url: string) => url.replace(/\/+$/, "");
 /** Where the backend runs. Set NEXT_PUBLIC_API_URL in .env.local. */
 export const API_BASE = clean(process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000");
 export const API_URL = `${API_BASE}/api/v1`;
+/**
+ * Uploads can go straight to the backend when the panel reaches it through a proxy with a small body limit
+ * (Vercel). They carry the access token, so they do not need the cookie.
+ */
+export const UPLOAD_URL = process.env.NEXT_PUBLIC_UPLOAD_URL ? `${clean(process.env.NEXT_PUBLIC_UPLOAD_URL)}/api/v1` : API_URL;
 
 /** The public address of this site, used for canonical links, the sitemap and share images. */
 export const SITE_URL = clean(process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000");

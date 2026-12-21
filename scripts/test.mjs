@@ -2,6 +2,7 @@
  * Backend tests on a database of their own ("alvas-test"), so the shop you work in is never touched.
  * Set TEST_DATABASE_URL to use another empty Postgres, as the GitHub checks do.
  */
+import os from "node:os";
 import path from "node:path";
 import { BACKEND, PRISMA, checkNode, fail, ok, run, startBuiltInDb } from "./lib.mjs";
 
@@ -35,6 +36,9 @@ async function main() {
     COURIER_MODE: "mock",
     PAYMENT_MODE: "mock",
     ADS_MODE: "mock",
+    STORAGE_DRIVER: "local",
+    STORAGE_DIR: path.join(os.tmpdir(), "alvas-test-uploads"),
+    PUBLIC_URL: "http://api.test",
   };
   const node = (...args) => run(process.execPath, args, { cwd: BACKEND, env });
   const quiet = (...args) => run(process.execPath, args, { cwd: BACKEND, env, quiet: true });

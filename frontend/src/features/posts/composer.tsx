@@ -66,6 +66,21 @@ export function Composer({ post, channels, best, day, back }: { post: PlannedPos
   const retry = useAction(() => api.post<PlannedPost>(`/posts/scheduled/${post?.id}/publish`), { refresh: ["posts"], done: (p) => (p.status === "PUBLISHED" ? "Posted everywhere now." : "Still failing on some pages.") });
   const copy = useAction(() => api.post<PlannedPost>(`/posts/scheduled/${post?.id}/duplicate`), { refresh: ["posts"], done: "Copied as a new draft." });
   const remove = useAction(() => api.del(`/posts/scheduled/${post?.id}`), { refresh: ["posts"], done: "Removed." });
+  // Each chosen page gets the caption in its own style and length: X 280, Bluesky 300, Pinterest 500 and so on.
+  const fit = useAction(
+    (caption: string = d.caption) =>
+      api.post<{ perChannel: Record<string, string>; ai: boolean }>("/posts/caption/fit", { caption, channelIds: d.channelIds, link: d.link.trim() || null, hasMedia: d.mediaUrls.length > 0, language: /[\u0980-\u09FF]/.test(caption) ? "bn" : "en" }),
+    { refresh: ["workspace"] },
+  );
+  const fitAll = async (caption?: string) => {
+    if (!d.channelIds.length || !(caption ?? d.caption).trim()) return;
+    const r = await fit.run(caption);
+    if (!r) return;
+    const n = Object.keys(r.perChannel).length;
+    if (!n) return toast("The caption already fits every page.");
+    set({ custom: true, perChannel: { ...d.perChannel, ...r.perChannel } });
+    toast(`Made a version for ${plural(n, "page")}${r.ai ? "" : " (shortened; the AI was not used)"}. Check them below.`);
+  };
   const names = (xs: PostChannel[]) => unique(xs.map((c) => c.platform)).join(", ");
 
   return (
@@ -84,10 +99,22 @@ export function Composer({ post, channels, best, day, back }: { post: PlannedPos
         <fieldset disabled={locked} className="grid min-w-0 gap-4">
           <PagePicker channels={channels} picked={d.channelIds} onChange={(channelIds) => set({ channelIds })} />
           {!out && <Segmented label="Format" full small options={FORMATS} value={d.format} onChange={(format) => set({ format })} disabled={locked} />}
-          {!locked && <CaptionWriter products={products} productId={d.productId} onProduct={(productId) => set({ productId })} onPick={(caption, image) => set({ caption, ...(image && !d.mediaUrls.length ? { mediaUrls: [image] } : {}) })} />}
+          {!locked && (
+            <CaptionWriter
+              products={products} productId={d.productId} onProduct={(productId) => set({ productId })} onPick={(caption, image) => {
+                  set({ caption, ...(image && !d.mediaUrls.length ? { mediaUrls: [image] } : {}) });
+                  void fitAll(caption);
+                }}
+              />
+            )}
           <div className="grid gap-1.5">
             <TextareaField label="Caption" rows={6} maxLength={5000} readOnly={locked} value={d.caption} onChange={(e) => set({ caption: e.target.value })} placeholder="Write the post, or let the AI draft it above" />
             <Lengths pages={pages} draft={d} />
+            {!locked && pages.length > 0 && d.caption.trim() && (
+              <TextButton className="justify-self-start text-xs" disabled={fit.busy} onClick={() => void fitAll()}>
+                {fit.busy ? "Fitting…" : "Fit the caption to each page"}
+              </TextButton>
+            )}
           </div>
           {(pages.length > 1 || d.custom) && (
             <Check checked={d.custom} onChange={(e) => set({ custom: e.target.checked })} help="Empty boxes use the caption above.">
@@ -306,12 +333,21 @@ function CaptionWriter({ products, productId, onProduct, onPick }: { products: P
   const [brief, setBrief] = useState("");
   const [language, setLanguage] = useState("bn");
   const [tone, setTone] = useState("friendly");
-  const write = useAction(() => api.post<{ options: string[]; image: string | null }>("/posts/caption", { productId: productId || null, brief: brief.trim() || null, language, tone }), { refresh: ["workspace"] });
+  const write = useAction((said?: string) => api.post<{ options: string[]; image: string | null }>("/posts/caption", { productId: productId || null, brief: (said ?? brief).trim() || null, language, tone }), { refresh: ["workspace"] });
   const [answer, setAnswer] = useState<{ options: string[]; image: string | null } | null>(null);
+  const voice = useVoice(async (text) => {
+    setBrief(text);
+    setAnswer((await write.run(text)) ?? null);
+  });
   return (
     <div className="grid gap-3 rounded-card bg-paper-2 p-3 shadow-groove">
       <SelectField label="About a product" value={productId} onChange={(e) => onProduct(e.target.value)} placeholder="None" options={products.filter((p) => p.active).map((p) => [p.id, p.name] as const)} />
-      <TextField label="What is it about?" value={brief} onChange={(e) => setBrief(e.target.value)} maxLength={500} placeholder="Eid offer, 10% off all chargers till Friday" />
+      <div className="flex items-end gap-2">
+        <TextField className="min-w-0 flex-1" label="What is it about?" value={brief} onChange={(e) => setBrief(e.target.value)} maxLength={500} placeholder="Eid offer, 10% off all chargers till Friday" />
+        <Button variant={voice.recording ? "ink" : "quiet"} busy={voice.busy} onClick={() => void voice.toggle()} aria-pressed={voice.recording} title="Say what the post is about; the AI writes the captions">
+          {voice.recording ? "■ Stop" : "🎤 Speak"}
+        </Button>
+      </div>
       <div className="flex flex-wrap items-end gap-2">
         <FieldRow className="min-w-0 flex-1 grid-cols-2">
           <SelectField label="Language" value={language} onChange={(e) => setLanguage(e.target.value)} options={LANGUAGES} />
@@ -348,10 +384,49 @@ function Pictures({ urls, onChange, product, locked, notes }: { urls: string[]; 
   const [text, setText] = useState(urls.join("\n"));
   const clean = (t: string) => unique(t.split("\n").map((x) => x.trim()).filter(Boolean)).slice(0, 10);
   const shown = clean(text).join("\n") === urls.join("\n") ? text : urls.join("\n");
+  const [busy, setBusy] = useState(0);
+  const [over, setOver] = useState(false);
+  // Uploaded pictures are stored by Dakghor and resized for each platform when the post goes out.
+  async function add(files: FileList | File[]) {
+    const list = [...files].filter((f) => f.type.startsWith("image/")).slice(0, 10 - urls.length);
+    if (!list.length) return toast(urls.length >= 10 ? "Up to 10 pictures." : "Pick JPG, PNG, WebP or GIF pictures.");
+    setBusy(list.length);
+    let next = urls;
+    for (const f of list) {
+      try {
+        const m = await api.upload<{ url: string }>("/media", f);
+        next = unique([...next, m.url]).slice(0, 10);
+        onChange(next);
+      } catch (e) {
+        toast(`${f.name}: ${e instanceof Error ? e.message : "upload failed"}`);
+      } finally {
+        setBusy((n) => n - 1);
+      }
+    }
+  }
   return (
-    <Field label="Pictures" help={notes.length ? `${notes.join(". ")}.` : "Public https:// links, up to 10."}>
+    <Field label="Pictures" help={notes.length ? `${notes.join(". ")}.` : "Upload or drop pictures, or paste public https:// links. Up to 10. Each platform gets them in its own shape."}>
       {(p) => (
         <>
+          {!locked && (
+            <label
+              className={cn("grid cursor-pointer place-items-center gap-1 rounded-input border border-dashed border-rule-2 px-3 py-4 text-center text-xs text-muted", over && "border-accent-2 bg-paper-3")}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setOver(true);
+              }}
+              onDragLeave={() => setOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setOver(false);
+                void add(e.dataTransfer.files);
+              }}
+            >
+              <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple className="sr-only" onChange={(e) => e.target.files && void add(e.target.files).then(() => (e.target.value = ""))} />
+              <span className="font-medium text-ink">{busy ? `Uploading ${plural(busy, "picture")}…` : "Upload pictures"}</span>
+              <span>or drop them here</span>
+            </label>
+          )}
           <Textarea
             {...p}
             rows={2}
@@ -373,7 +448,14 @@ function Pictures({ urls, onChange, product, locked, notes }: { urls: string[]; 
             <div className="flex flex-wrap gap-1.5">
               {urls.map((u) => (
                 // Pictures come from any address the shop types, so they cannot go through the image optimiser.
-                <img key={u} src={u} alt="" className="size-14 rounded-input bg-paper-3 object-cover" />
+                <span key={u} className="relative">
+                  <img src={u} alt="" className="size-14 rounded-input bg-paper-3 object-cover" />
+                  {!locked && (
+                    <button type="button" aria-label="Remove picture" className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-ink text-[11px] text-paper" onClick={() => onChange(urls.filter((x) => x !== u))}>
+                      ×
+                    </button>
+                  )}
+                </span>
               ))}
             </div>
           )}
@@ -418,4 +500,45 @@ function Preview({ draft: d, page, at }: { draft: Draft; page: string; at: React
       )}
     </section>
   );
+}
+
+/** Records from the microphone and turns the speech into text on the server. */
+function useVoice(onText: (text: string) => void | Promise<void>) {
+  const [recorder, setRecorder] = useState<MediaRecorder | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function toggle() {
+    if (recorder) return recorder.stop();
+    if (typeof MediaRecorder === "undefined" || !navigator.mediaDevices) return toast("This browser cannot record. Type what the post is about instead.");
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      return toast("Allow the microphone for this site, then press Speak again.");
+    }
+    const rec = new MediaRecorder(stream);
+    const chunks: Blob[] = [];
+    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    // Stops by itself after two minutes, so a forgotten recording does not run on.
+    const limit = setTimeout(() => rec.state === "recording" && rec.stop(), 120_000);
+    rec.onstop = async () => {
+      clearTimeout(limit);
+      stream.getTracks().forEach((t) => t.stop());
+      setRecorder(null);
+      const type = rec.mimeType || "audio/webm";
+      const file = new File(chunks, `voice.${type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm"}`, { type });
+      setBusy(true);
+      try {
+        const r = await api.upload<{ text: string; demo: boolean }>("/posts/caption/voice", file);
+        if (r.demo) toast("Demo: no speech-to-text key is set, so a sample sentence was used.");
+        await onText(r.text);
+      } catch (e) {
+        toast(e instanceof Error ? e.message : "Could not hear that. Try again.");
+      } finally {
+        setBusy(false);
+      }
+    };
+    rec.start();
+    setRecorder(rec);
+  }
+  return { recording: Boolean(recorder), busy, toggle };
 }

@@ -11,6 +11,9 @@ import { ingestComment } from "../services/comments.ts";
 import { PLACE, bestTimes, canPost, publishScheduledPost, serializeScheduled } from "../services/posts.ts";
 import { POST_RULES, postProblem } from "../channels/index.ts";
 import { PLATFORM } from "../channels/platforms.ts";
+import { measure, textFor } from "../channels/postText.ts";
+import { STYLE, fitCaption, limitFor, wantsOwnVersion } from "../services/captionFit.ts";
+import { speechToText, transcribeProvider } from "../services/transcribe.ts";
 
 type Media = { format: "post" | "reel" | "story"; mediaUrls: string[]; videoUrl?: string | null; caption?: string; link?: string | null; mentions?: string[]; collaborators?: string[]; perChannel?: Record<string, { caption?: string }> };
 
@@ -203,6 +206,57 @@ export default async function postRoutes(app: FastifyInstance) {
       return { options, image: product?.images[0] ?? null };
     },
   );
+
+  /** The caption rewritten for each chosen page, in its style and short enough for it (X 280, Pinterest 500, ...). */
+  r.post(
+    "/posts/caption/fit",
+    {
+      onRequest: [app.member("AGENT")],
+      config: { rateLimit: { max: 20, timeWindow: "1 minute" } },
+      schema: { tags: ["posts"], body: z.object({ caption: z.string().min(1).max(10000), channelIds: z.array(z.string()).min(1).max(40), link: z.string().max(2000).nullish(), hasMedia: z.boolean().default(false), language: z.enum(["bn", "en", "bn-Latn"]).default("bn"), useAi: z.boolean().default(true) }) },
+    },
+    async (req) => {
+      const ws = await prisma.workspace.findUniqueOrThrow({ where: { id: req.ctx.workspaceId }, select: { name: true } });
+      const channels = await prisma.channel.findMany({ where: { id: { in: req.body.channelIds }, workspaceId: req.ctx.workspaceId } });
+      const post = (caption: string) => ({ caption, mediaUrls: req.body.hasMedia ? ["x"] : [], link: req.body.link ?? null, format: "post" as const });
+      const over = (c: (typeof channels)[number]) => fitCaption(c.type, post(req.body.caption)) !== req.body.caption.trim();
+      const targets = channels.filter((c) => POST_RULES[c.type] && (wantsOwnVersion(c.type) || over(c)));
+      let versions: Record<string, string> = {};
+      let ai_used = false;
+      if (targets.length && req.body.useAi && (await creditsLeft(req.ctx.workspaceId)).left > 0) {
+        const places = targets.map((c) => {
+          const limit = limitFor(c.type, req.body.hasMedia) ?? 2000;
+          // Room left after the link, tags and title the platform adds.
+          const overhead = measure(c.type, textFor(c.type, post(""), POST_RULES[c.type]!.video));
+          return { id: c.id, platform: PLATFORM[c.type]?.label ?? c.type, room: Math.max(40, Math.floor((limit - overhead) * 0.9)), style: STYLE[c.type] ?? "Keep the caption as it is." };
+        });
+        try {
+          versions = (await ai.adapt({ business: ws, caption: req.body.caption, language: req.body.language, places })).versions;
+          ai_used = true;
+          await addUsage(req.ctx.workspaceId, { aiCredits: 1 });
+        } catch (e) {
+          req.log.warn({ err: e }, "caption adapt failed; shortening instead");
+        }
+      }
+      // Whatever the AI wrote, it is checked and shortened to really fit.
+      const perChannel = Object.fromEntries(targets.map((c) => [c.id, fitCaption(c.type, post(versions[c.id]?.trim() || req.body.caption))]));
+      return { perChannel, ai: ai_used };
+    },
+  );
+
+  /** A spoken description of the post, as text, to write a caption from. */
+  r.post("/posts/caption/voice", { onRequest: [app.member("AGENT")], config: { rateLimit: { max: 20, timeWindow: "1 minute" } }, schema: { tags: ["posts"], consumes: ["multipart/form-data"] } }, async (req) => {
+    const file = await req.file({ limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
+    if (!file) throw badRequest("Record something first");
+    const bytes = await file.toBuffer().catch(() => {
+      throw badRequest("The recording is too long (up to about 5 minutes)");
+    });
+    if (bytes.length < 500) throw badRequest("The recording is empty. Allow the microphone and speak for a moment.");
+    if (transcribeProvider() === "demo") return { text: "ঈদ উপলক্ষে সব চার্জারে ১০% ছাড়, শুক্রবার পর্যন্ত। সারা দেশে ক্যাশ অন ডেলিভারি।", demo: true };
+    const out = await speechToText(bytes, file.mimetype || "audio/webm", "auto");
+    if (!out.text) throw badRequest("Nothing was heard. Try again a little closer to the microphone.");
+    return { text: out.text.slice(0, 500), demo: false };
+  });
 
   /** Local testing only: a comment on one of your posts, as if a customer wrote it (runs comment rules and the AI). */
   r.post(

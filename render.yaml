@@ -1,0 +1,49 @@
+# Render Blueprint: the API on Render's free plan. Database and pictures live on Supabase (see DEPLOY-FREE.md).
+# Render → New → Blueprint → pick this repo. It asks for the values marked sync: false.
+services:
+  - type: web
+    name: dakghor-api
+    runtime: docker
+    plan: free
+    region: singapore
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ENCRYPTION_KEY
+        generateValue: true
+      # Supabase → Connect → "Session pooler" link (works over IPv4), with your database password in it.
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_POOL_MAX
+        value: "5"
+      # Your Vercel panel address, such as https://dakghor.vercel.app
+      - key: FRONTEND_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      # This API's own address on Render, such as https://dakghor-api.onrender.com
+      - key: PUBLIC_URL
+        sync: false
+      # Pictures on Supabase Storage (S3-compatible).
+      - key: STORAGE_DRIVER
+        value: s3
+      - key: STORAGE_LIMIT_MB
+        value: "200"
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: S3_BUCKET
+        value: media
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: S3_PUBLIC_URL
+        sync: false

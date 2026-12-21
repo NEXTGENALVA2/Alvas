@@ -72,7 +72,7 @@ const DEMO_LINES = [
   "Price ta koto? Ar Chittagong e delivery charge koto porbe?",
 ];
 
-async function speechToText(bytes: Buffer, mime: string, language: string): Promise<{ text: string; lang: string | null; seconds: number | null }> {
+export async function speechToText(bytes: Buffer, mime: string, language: string): Promise<{ text: string; lang: string | null; seconds: number | null }> {
   const lang = language === "auto" ? undefined : language;
   if (env.OPENAI_API_KEY) {
     const form = new FormData();

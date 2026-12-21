@@ -22,7 +22,8 @@ const schema = z.object({
   ACCESS_TOKEN_TTL: z.string().default("15m"),
   REFRESH_TOKEN_DAYS: z.coerce.number().default(30),
   // 64 hex characters = 32 bytes, used for AES-256-GCM on channel tokens and courier keys.
-  ENCRYPTION_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/, "ENCRYPTION_KEY must be 64 hex characters"),
+  // 64 hex characters, or any random text of 32+ characters (hosts like Render generate those); it is hashed to 32 bytes.
+  ENCRYPTION_KEY: z.string().refine((v) => /^[0-9a-fA-F]{64}$/.test(v) || v.length >= 32, "ENCRYPTION_KEY must be 64 hex characters or 32+ random characters"),
 
   // AI. With no key the backend uses a built-in rule-based replier so you can demo without cost.
   AI_PROVIDER: z.enum(["claude", "mock"]).optional(),
@@ -41,6 +42,19 @@ const schema = z.object({
   SMTP_PASS: z.string().optional(),
   /** The sender, such as "Dakghor <hello@your-shop.com>". Empty = SMTP_USER. */
   MAIL_FROM: z.string().optional(),
+
+  // Pictures and videos. local = a folder here (served at PUBLIC_URL/files). s3 = Cloudflare R2, Amazon S3 or any S3-compatible bucket.
+  STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
+  STORAGE_DIR: z.string().default("./uploads"),
+  /** Most each shop may keep, in MB. */
+  STORAGE_LIMIT_MB: z.coerce.number().int().positive().default(2048),
+  S3_ENDPOINT: z.string().optional(),
+  S3_REGION: z.string().default("auto"),
+  S3_BUCKET: z.string().optional(),
+  S3_ACCESS_KEY_ID: z.string().optional(),
+  S3_SECRET_ACCESS_KEY: z.string().optional(),
+  /** The public address of the bucket, such as https://media.your-shop.com or https://pub-xxxx.r2.dev */
+  S3_PUBLIC_URL: z.string().optional(),
 
   // Channels
   META_APP_SECRET: z.string().optional(),
@@ -102,6 +116,7 @@ const parsed = schema
     if (e.NODE_ENV !== "production") return;
     if (e.JWT_SECRET.startsWith("change-me")) ctx.addIssue({ code: "custom", path: ["JWT_SECRET"], message: "still the example value, make your own" });
     if (/^0+$/.test(e.ENCRYPTION_KEY)) ctx.addIssue({ code: "custom", path: ["ENCRYPTION_KEY"], message: "still the example value, make your own" });
+    if (e.STORAGE_DRIVER === "s3") for (const k of ["S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "S3_PUBLIC_URL"] as const) if (!e[k]) ctx.addIssue({ code: "custom", path: [k], message: "needed when STORAGE_DRIVER=s3" });
     if (e.SMTP_HOST && !e.MAIL_FROM && !e.SMTP_USER) ctx.addIssue({ code: "custom", path: ["MAIL_FROM"], message: "needed to send email" });
   })
   .safeParse(process.env);

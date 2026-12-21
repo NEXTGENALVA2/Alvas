@@ -5,6 +5,8 @@ import { env } from "../config/env.ts";
 import { POST_RULES, adapterFor, postProblem } from "../channels/index.ts";
 import { PLATFORMS } from "../channels/platforms.ts";
 import type { Channel, ScheduledPost } from "../generated/prisma/client.ts";
+import { shapeFor, shapedUrl } from "./media.ts";
+import { fitCaption } from "./captionFit.ts";
 
 /** Channel types that can publish a post on their page / account / channel. */
 export const POSTABLE = Object.keys(POST_RULES);
@@ -73,7 +75,12 @@ export async function publishScheduledPost(id: string) {
       if (!adapter.publishPost) throw new Error(`${PLACE[channel.type] ?? channel.type} cannot publish posts`);
       const format = (["post", "reel", "story"].includes(post.format) ? post.format : "post") as "post" | "reel" | "story";
       const caption = ((post.perChannel as PerChannel)?.[channel.id]?.caption ?? "").trim() || post.caption;
-      const out = { caption, mediaUrls: post.mediaUrls, link: post.link, format, videoUrl: post.videoUrl, collaborators: post.collaborators, mentions: post.mentions };
+      // Each platform gets the pictures in the shape it shows best (blurred fill, nothing cropped).
+      const shape = shapeFor(channel.type, format);
+      const mediaUrls = await Promise.all(post.mediaUrls.map((u) => shapedUrl(post.workspaceId, u, shape).catch(() => u)));
+      const out = { caption, mediaUrls, link: post.link, format, videoUrl: post.videoUrl, collaborators: post.collaborators, mentions: post.mentions };
+      // Last safety net: a caption too long for this platform is shortened at a sentence instead of failing.
+      out.caption = fitCaption(channel.type, out);
       const problem = postProblem(channel.type, out, (channel.settings as Record<string, unknown>) ?? {});
       if (problem) throw new Error(problem);
       const res = await adapter.publishPost(channel, out);

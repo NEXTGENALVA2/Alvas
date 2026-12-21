@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual, createHmac } from "node:crypto";
 import { env } from "../config/env.ts";
 
-const key = Buffer.from(env.ENCRYPTION_KEY, "hex");
+const key = /^[0-9a-fA-F]{64}$/.test(env.ENCRYPTION_KEY) ? Buffer.from(env.ENCRYPTION_KEY, "hex") : createHash("sha256").update(env.ENCRYPTION_KEY).digest();
 
 /** AES-256-GCM. Output: base64(iv | tag | ciphertext). */
 export function encrypt(plain: string): string {

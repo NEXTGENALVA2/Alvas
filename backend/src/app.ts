@@ -36,6 +36,7 @@ import userRoutes from "./routes/users.ts";
 import stockRoutes from "./routes/stock.ts";
 import shopRoutes from "./routes/shop.ts";
 import dataRoutes from "./routes/data.ts";
+import mediaRoutes, { localFiles } from "./routes/media.ts";
 import siteRoutes, { refreshDomains, rewriteForDomain, storefrontApi, storefrontRoutes } from "./routes/sites.ts";
 
 declare module "fastify" {
@@ -109,7 +110,7 @@ export async function buildApp() {
 
   await app.register(
     async (api) => {
-      for (const routes of [authRoutes, workspaceRoutes, channelRoutes, webhookRoutes, conversationRoutes, contactRoutes, commentRoutes, leadRoutes, orderRoutes, catalogRoutes, aiRoutes, automationRoutes, postRoutes, dashboardRoutes, widgetRoutes, integrationRoutes, payRoutes, posRoutes, accountRoutes, teamRoutes, adsRoutes, callRoutes, voiceWebhookRoutes, siteRoutes, storefrontApi, userRoutes, stockRoutes, shopRoutes, dataRoutes]) {
+      for (const routes of [authRoutes, workspaceRoutes, channelRoutes, webhookRoutes, conversationRoutes, contactRoutes, commentRoutes, leadRoutes, orderRoutes, catalogRoutes, aiRoutes, automationRoutes, postRoutes, dashboardRoutes, widgetRoutes, integrationRoutes, payRoutes, posRoutes, accountRoutes, teamRoutes, adsRoutes, callRoutes, voiceWebhookRoutes, siteRoutes, storefrontApi, userRoutes, stockRoutes, shopRoutes, dataRoutes, mediaRoutes]) {
         await api.register(routes);
       }
     },
@@ -118,6 +119,8 @@ export async function buildApp() {
   // widget.js is served at the root too, so the embed URL stays short.
   app.get("/widget.js", (_req, reply) => reply.redirect("/api/v1/widget.js"));
   // Published websites from the website builder.
+  // Uploaded pictures and videos, when they are kept on this computer.
+  await app.register(localFiles);
   await app.register(storefrontRoutes);
   await refreshDomains().catch(() => {});
   setInterval(() => refreshDomains().catch(() => {}), 60_000).unref();

@@ -79,6 +79,16 @@ export interface AiProvider {
   insight(ctx: { contact: ReplyContext["contact"]; transcript: ReplyContext["transcript"]; recentOrders: ReplyContext["recentOrders"] }): Promise<{ text: string; usage: Usage }>;
   /** Social media captions for the Posts planner: a few options to pick from. */
   caption(ctx: CaptionContext): Promise<{ options: string[]; usage: Usage }>;
+  /** One caption rewritten for each platform, in its style and within its length. */
+  adapt(ctx: AdaptContext): Promise<{ versions: Record<string, string>; usage: Usage }>;
+}
+
+export interface AdaptContext {
+  business: { name: string };
+  caption: string;
+  language: CaptionContext["language"];
+  /** id = the channel; room = characters left for the caption after the link and tags. */
+  places: { id: string; platform: string; room: number; style: string }[];
 }
 
 export interface CaptionContext {

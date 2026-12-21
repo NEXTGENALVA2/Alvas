@@ -231,6 +231,20 @@ export const mockProvider: AiProvider = {
     return { options, usage: { model: "mock", inputTokens: 0, outputTokens: 0 } };
   },
 
+  async adapt(ctx) {
+    // Without an AI key: the first lines and the last two hashtags, shortened to fit by the server.
+    const lines = ctx.caption.split("\n").map((l) => l.trim()).filter(Boolean);
+    const tags = (ctx.caption.match(/#[\p{L}\p{N}_]+/gu) ?? []).slice(-2).join(" ");
+    const body = lines.filter((l) => !/^#/.test(l));
+    const versions = Object.fromEntries(
+      ctx.places.map((p) => {
+        const keep = p.room < 600 ? body.slice(0, 2) : body;
+        return [p.id, [...keep, p.platform === "Google Business" ? "" : tags].filter(Boolean).join("\n")];
+      }),
+    );
+    return { versions, usage: { model: "mock", inputTokens: 0, outputTokens: 0 } };
+  },
+
   async insight(ctx) {
     const asks = ctx.transcript.filter((m) => m.from === "customer").length;
     const lang = detectLang(ctx.transcript.filter((m) => m.from === "customer").map((m) => m.text).join(" "));
