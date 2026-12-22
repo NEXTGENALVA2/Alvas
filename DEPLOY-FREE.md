@@ -21,7 +21,7 @@
 2. **New project**:
    - Name: `dakghor`
    - Database Password: **Generate a password** চাপুন, তারপর কপি করে নিজের কাছে নিরাপদে রাখুন (Notepad-এ নয়, password manager বা কাগজে)।
-   - Region: **Southeast Asia (Singapore)**।
+   - Region: **Southeast Asia (Singapore)** বা **Central EU (Frankfurt)**; Render-এর `render.yaml`-এর region একই জায়গায় রাখুন।
 3. Project তৈরি হলে উপরে **Connect** → **Session pooler** অংশের link কপি করুন। দেখতে এরকম:
    `postgresql://postgres.abcd1234:[YOUR-PASSWORD]@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`
    `[YOUR-PASSWORD]` জায়গায় আপনার database password বসান। এটাই **DATABASE_URL**।
