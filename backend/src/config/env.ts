@@ -70,6 +70,8 @@ const schema = z.object({
    * a token. Register `${PUBLIC_URL}/api/v1/channels/oauth/<TYPE>/callback` as the redirect URL in each app.
    */
   META_APP_ID: z.string().optional(),
+  /** Facebook Login for Business: the configuration id (Facebook Login for Business → Configurations). Used instead of the scope list when set. */
+  META_LOGIN_CONFIG_ID: z.string().optional(),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   X_CLIENT_ID: z.string().optional(),

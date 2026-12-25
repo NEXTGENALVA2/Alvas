@@ -185,10 +185,12 @@ export default function LandingPage() {
       <footer className="border-t border-rule py-7 text-sm text-muted">
         <div className={cn(wrap, "flex flex-wrap justify-between gap-3")}>
           <span>© 2026 {SITE_NAME}</span>
-          <nav aria-label="Footer" className="flex gap-5">
+          <nav aria-label="Footer" className="flex flex-wrap gap-5">
             <a href="#pricing">Pricing</a>
             <a href="#questions">Questions</a>
             <a href="/login">Log in</a>
+            <a href="/privacy">Privacy</a>
+            <a href="/terms">Terms</a>
           </nav>
         </div>
       </footer>

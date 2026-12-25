@@ -68,6 +68,11 @@ export function oauthStartUrl(type: ChannelType, workspaceId: string, userId: st
   const verifier = o.p.pkce ? randomBytes(48).toString("base64url") : undefined;
   const state: State = { t: type, w: workspaceId, u: userId, v: verifier, e: Date.now() + 15 * 60_000 };
   const q = new URLSearchParams({ response_type: "code", [o.p.clientIdParam ?? "client_id"]: k.id!, redirect_uri: redirectUri(type), scope: o.scopes.join(o.p.scopeSep), state: encrypt(JSON.stringify(state)), ...(o.p.extraAuth ?? {}) });
+  // Facebook Login for Business: a configuration (made in the Meta app) replaces the scope list.
+  if (o.p === OAUTH_PROVIDERS.meta && env.META_LOGIN_CONFIG_ID) {
+    q.delete("scope");
+    q.set("config_id", env.META_LOGIN_CONFIG_ID);
+  }
   if (verifier) {
     q.set("code_challenge", createHash("sha256").update(verifier).digest("base64url"));
     q.set("code_challenge_method", "S256");
